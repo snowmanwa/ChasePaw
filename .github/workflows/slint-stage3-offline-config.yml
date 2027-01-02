@@ -1,0 +1,85 @@
+name: QA · Stage 3 isolated offline config adapter + actual core restart
+on:
+  push:
+    branches: [qa/slint-stage3-offline-config]
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  offline-native-x64:
+    if: github.ref == 'refs/heads/qa/slint-stage3-offline-config'
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: qa-source
+          persist-credentials: false
+      # Exact actual released v1.4.1 source; diagnostic observation inserted ONLY in runner scratch.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          repository: snowmanwa/ChasePaw
+          ref: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
+          path: core-source
+          persist-credentials: false
+      - name: Verify frozen adapter and released core config identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -ItemType Directory evidence-offline).FullName
+          "QA=$(git -C qa-source rev-parse HEAD); RELEASE=$(git -C core-source rev-parse HEAD)"|Set-Content "$out/commit.txt"
+          Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture|ConvertTo-Json|Set-Content "$out/os.json"
+          $adapter='qa-source/prototype/slint-settings/src/config_bridge.rs'
+          $adapterBlob=(git -C qa-source rev-parse HEAD:prototype/slint-settings/src/config_bridge.rs).Trim()
+          if($adapterBlob -ne 'f47a629a85fa18f44988bbf5ac4a7a3734456c39'){throw 'adapter frozen Git blob mismatch'}
+          $adapterNormalized=[IO.File]::ReadAllText((Resolve-Path $adapter)).Replace("`r`n","`n")
+          $adapterSha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($adapterNormalized))).ToLowerInvariant()
+          if($adapterSha -ne '4c14b9e9b3676cf68ea3d76eacd2b464f9054e79d6fe68af773c7d7aa74a6f98'){throw 'adapter normalized LF SHA mismatch'}
+          $coreBlob=(git -C core-source rev-parse HEAD:src/config.rs).Trim();$qaBlob=(git -C qa-source rev-parse HEAD:src/config.rs).Trim()
+          if($coreBlob -ne 'd0171abf9ebcdb278a5948f477bc9eeb0d50d4b8' -or $coreBlob -ne $qaBlob){throw 'release/config grammar mismatch'}
+          "adapter normalized LF SHA256=$adapterSha; Git blob=$adapterBlob; production config blob=$coreBlob"|Set-Content "$out/frozen-identity.txt"
+          rustup toolchain install 1.96.0 --profile minimal --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE){throw 'Rust toolchain install failed'}
+      - name: Test actual frozen adapter API without test gate bypass, plus source unit tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(Resolve-Path evidence-offline).Path
+          $qa=(Resolve-Path qa-source).Path
+          Set-Location core-source
+          ./tools/init-msvc.ps1 -TargetArch x64
+          Set-Location $qa
+          Copy-Item .github/qa/offline-adapter-probe.rs prototype/slint-settings/src/qa_offline_adapter_probe.rs
+          rustc +1.96.0 --edition=2021 --target x86_64-pc-windows-msvc prototype/slint-settings/src/qa_offline_adapter_probe.rs -o "$env:RUNNER_TEMP/offline-adapter-probe.exe" 2>&1 | Tee-Object "$out/probe-build.log"
+          if($LASTEXITCODE){throw 'actual non-test adapter probe compile failed'}
+          rustc +1.96.0 --test --edition=2021 --target x86_64-pc-windows-msvc prototype/slint-settings/src/qa_offline_adapter_probe.rs -o "$env:RUNNER_TEMP/offline-adapter-unit.exe" 2>&1 | Tee-Object "$out/unit-build.log"
+          if($LASTEXITCODE){throw 'adapter source tests compile failed'}
+          & "$env:RUNNER_TEMP/offline-adapter-unit.exe" --test-threads=1 2>&1 | Tee-Object "$out/unit.log"
+          if($LASTEXITCODE){throw 'adapter source tests failed'}
+      - name: Compile actual released normal core with observation-only scratch patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(Resolve-Path evidence-offline).Path
+          $qa=(Resolve-Path qa-source).Path
+          Set-Location core-source
+          & "$qa/.github/qa/patch-core-config-observe.ps1"
+          git diff -- src/app.rs|Set-Content "$out/core-observation-only.diff"
+          ./tools/init-msvc.ps1 -TargetArch x64
+          cargo +1.96.0 build --release --locked --target x86_64-pc-windows-msvc 2>&1|Tee-Object "$out/core-diagnostic-build.log"
+          if($LASTEXITCODE){throw 'released core diagnostic compile failed'}
+          Get-FileHash target/x86_64-pc-windows-msvc/release/CatCursorRust.exe|Format-List|Out-File "$out/core-diagnostic-sha256.txt"
+      - name: Actual Windows gate + real old core PID restart + atomic adapter failure fixtures
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference='Stop'
+          $core=(Resolve-Path core-source/target/x86_64-pc-windows-msvc/release/CatCursorRust.exe).Path
+          ./qa-source/.github/qa/run-offline-adapter-e2e.ps1 -Probe "$env:RUNNER_TEMP/offline-adapter-probe.exe" -CoreExe $core -Out evidence-offline/test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: slint-stage3-offline-config-native-evidence
+          path: evidence-offline/
+          if-no-files-found: error
+          retention-days: 14
+
