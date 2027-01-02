@@ -1,0 +1,119 @@
+name: QA · combined child plus persistent cache cap regression
+on:
+  push:
+    branches: ['qa/mica-full-devon-cap']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  native-devon-cache-repro:
+    strategy:
+      fail-fast: false
+      matrix:
+        cap: [count, bytes]
+    runs-on: windows-2025
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          path: trial
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          ref: 39d352cb99906ec364bbc9e1c0105402948441e0
+          path: base
+      - name: Build both isolated diagnostic processes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -Type Directory -Force evidence-devon).FullName
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,ProductType | ConvertTo-Json | Set-Content "$out/os.json"
+          $patcher=(Resolve-Path 'trial/.github/qa/patch-devon-repro-combined.ps1').Path
+          foreach($label in 'trial','base'){
+            $dest=(New-Item -Type Directory -Force "$out/$label").FullName
+            Push-Location $label
+            try{
+              git rev-parse HEAD | Set-Content "$dest/commit.txt"
+              & $patcher
+              git diff -- src/app.rs src/cache.rs src/pet.rs src/cache_bake_worker.rs | Set-Content "$dest/instrumentation.diff"
+              ./tools/init-msvc.ps1 -TargetArch x64
+              cargo build --locked --release --target x86_64-pc-windows-msvc 2>&1 | Tee-Object "$dest/build.log"
+              if($LASTEXITCODE){throw "Diagnostic compile failed: $label"}
+              Get-FileHash target/x86_64-pc-windows-msvc/release/CatCursorRust.exe | Format-List | Out-File "$dest/instrumented-SHA256.txt"
+            }finally{Pop-Location}
+          }
+      - name: "Actual appearance cards: black to Devon to black; exact scale and cap fixture"
+        shell: pwsh
+        timeout-minutes: 65
+        run: |
+          $ErrorActionPreference='Stop'
+          $root=(Resolve-Path evidence-devon).Path
+          $errors=@()
+          foreach($label in @('trial','base')){
+            try {
+              $out=(Resolve-Path "$root/$label").Path
+              $exe=(Resolve-Path "$label/target/x86_64-pc-windows-msvc/release/CatCursorRust.exe").Path
+              $dir=(New-Item -Type Directory -ErrorAction Stop "$env:RUNNER_TEMP/devon-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT-$label").FullName
+              $appdata=(New-Item -Type Directory "$dir/local").FullName
+              $cfg=New-Item -Type Directory "$appdata/CatCursorPure"
+              @('black','78','1','opacity=78','pointer=1','baked=1','rate=60','autoquiet=0','sounds=0','updates=0','updates_schema=1','language=zh-Hans','chasepaw_cursor_theme=0') | Set-Content -Encoding utf8NoBOM (Join-Path $cfg 'preferences.txt')
+              $csv="$out/devon.csv"
+              $si=[Diagnostics.ProcessStartInfo]::new()
+              $si.FileName=$exe;$si.WorkingDirectory=$dir;$si.UseShellExecute=$false
+              $si.Environment['LOCALAPPDATA']=$appdata;$si.Environment['CHASEPAW_MICA_QA_CSV']=$csv
+              $si.Environment['CHASEPAW_QA_LEGACY_REPRO']=if($label -eq 'base'){'1'}else{'0'}
+              # count job creates seven other valid exact-format packs; bytes job
+              # creates fewer than seven, >165 MiB total before Devon publication.
+              # Synthetic records are not animal render output, never selected or shipped.
+              $si.Environment['CHASEPAW_QA_CAP_FIXTURE']='${{ matrix.cap }}'
+              $p=[Diagnostics.Process]::Start($si);$watch=[Diagnostics.Stopwatch]::StartNew()
+              try{
+                while(!$p.HasExited -and $watch.Elapsed.TotalSeconds -lt 1830){
+                  if(Test-Path "$out/failure.txt"){throw (Get-Content "$out/failure.txt" -Raw)}
+                  Start-Sleep -Milliseconds 500
+                }
+                if(!$p.HasExited){throw "Timeout $label; partial evidence, not pass"}
+                if($p.ExitCode -ne 0){throw "$label native fixture failed ($($p.ExitCode))"}
+              }finally{
+                if(!$p.HasExited){$p.Kill($true);$p.WaitForExit()}
+                Get-ChildItem "$appdata/CatCursorPure" -Recurse -File | Where-Object {$_.Extension -in '.ccrp','.ccri'} | ForEach-Object {
+                  [pscustomobject]@{file=$_.Name;bytes=$_.Length;modified_utc=$_.LastWriteTimeUtc.ToString('o');sha256=(Get-FileHash -Algorithm SHA256 $_.FullName).Hash}
+                } | Export-Csv -NoTypeInformation "$out/final-files.csv"
+              }
+              $rows=@(Import-Csv $csv)
+              if(@($rows.pid | Select-Object -Unique).Count -ne 1 -or [int]$rows[0].pid -ne $p.Id){throw 'incorrect PID evidence'}
+              $events=@($rows|Where-Object {$_.phase -ne 'sample'})
+              $events | Format-Table -AutoSize | Out-String -Width 300 | Set-Content "$out/summary.txt"
+              $d=@($events|Where-Object {$_.phase -eq 'devon_cold_ready'})
+              if($d.Count -ne 1 -or [int]$d[0].app_coat -ne 13 -or [int]$d[0].bake_state -ne 2){throw 'Devon real card/ready missing'}
+              $back=@($events|Where-Object {$_.phase -in 'black_return_rebaked','black_return_warm'})
+              $before=@($events|Where-Object {$_.phase -eq 'click_black_return'})
+              if($back.Count -ne 1 -or $before.Count -ne 1 -or [int]$back[0].app_coat -ne 0 -or $back[0].scale_bits -ne $d[0].scale_bits){throw 'black return invalid/same physical key not observed'}
+              $cold=[int64]$back[0].cold_jobs-[int64]$before[0].cold_jobs
+              $expect=if($label -eq 'base'){1}else{0}
+              if($cold -ne $expect){throw "wrong actual cold raster count $label : $cold"}
+              if($label -eq 'trial'){
+                $reindexed=@($events|Where-Object {$_.phase -eq 'black_valid_body_reindexed_no_bake'})
+                if($reindexed.Count -ne 1 -or [int]$reindexed[0].chosen_workers -ne 0){throw 'valid body / missing sidecar recovery without actual bake not verified'}
+                $final=@(Import-Csv "$out/final-files.csv"|Where-Object {$_.file.EndsWith('.ccrp')})
+                $seeded=@(Import-Csv "$out/pack-stamps.csv"|Where-Object {$_.phase -like 'seed_valid_others_*' -and $_.file.EndsWith('.ccrp')})
+                if($final.Count -ne ($seeded.Count+2)){throw "persistent cap fixture lost retained pack(s): $($final.Count) vs $($seeded.Count+2)"}
+              }
+              $stamps=@(Import-Csv "$out/pack-stamps.csv")
+              $packSeeds=@($stamps|Where-Object {$_.phase -like 'seed_valid_others_*' -and $_.file.EndsWith('.ccrp')})
+              $prepublish=@($stamps|Where-Object {$_.phase -like 'seed_valid_others_*' -or $_.phase -in 'initial_black_ready','initial_black_index'})
+              $seedTotal=($prepublish|ForEach-Object {[int64]$_.bytes}|Measure-Object -Sum).Sum
+              [pscustomobject]@{mode='${{ matrix.cap }}';pre_devon_committed_count=$packSeeds.Count+1;pre_devon_bytes=$seedTotal;pre_devon_mib=[math]::Round(($seedTotal/1MB),3)}|ConvertTo-Json|Set-Content "$out/cap-evidence.json"
+              if('${{ matrix.cap }}' -eq 'count' -and $packSeeds.Count -ne 7){throw 'count cap boundary not actually seeded'}
+              if('${{ matrix.cap }}' -eq 'bytes' -and ($seedTotal -lt 165MB -or $packSeeds.Count+2 -gt 8)){throw 'byte-only cap threshold not verified'}
+              if($events[-1].phase -ne 'closed_finished'){throw 'missing graceful settings close'}
+            }catch{ $errors += "$label : $_";$_ | Out-String | Set-Content "$root/$label/failure-summary.txt" }
+          }
+          if($errors.Count){throw ($errors -join "; ")}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-black-devon-persistent-repro-x64-${{ matrix.cap }}
+          path: evidence-devon/
+          if-no-files-found: error
+
