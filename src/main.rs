@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 mod config;
 mod m2;
+mod cache_identity;
 
 // The production host has one immutable embedded asset. Validate its
 // registry against the persisted 0.8.x coat identities before any windows,
@@ -17,6 +18,9 @@ fn initialize_asset_runtime() -> Result<std::sync::Arc<m2::pack::Pack>, String> 
     }
     clip_index::initialize_runtime(&pack)
         .map_err(|error| format!("Embedded CatPack clip index: {error}"))?;
+    // Cache identity is eager while the verified Pack is already resident,
+    // but a cache-only error cannot prevent ordinary live rendering.
+    let _=cache_identity::initialize(&pack);
     Ok(pack)
 }
 

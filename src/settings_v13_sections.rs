@@ -13,6 +13,7 @@ const UPDATES_ID: i32 = 2165;
 const TIGHT_FIRST: i32 = 2180;
 const CACHE_LIVE_ID:i32=2230;const CACHE_INSTANT_ID:i32=2231;
 const EXTRA_FIRST:i32=2232;const EXTRA_LAST:i32=2238;
+const CLEAR_CACHE_ID:i32=2239;
 
 // ENHANCED (2166), SOUNDS (2161), and QUIET (2163) live in the common
 // footer, which is always reachable. Their pages have read-only explanations.
@@ -244,12 +245,19 @@ pub fn performance_layout(panel_w: i32) -> PageLayout {
     for (title, field) in [
         (("渲染模式 · 已应用", "Applied render mode"), DynamicField::RenderMode),
         (("当前运行 / 缓存状态", "Runtime / cache status"), DynamicField::CacheStatus),
-        (("本地缓存磁盘状态","Disk cache status"),DynamicField::DiskCacheStatus),
+        (("当前缓存索引","Current cache index"),DynamicField::DiskCacheStatus),
     ] {
         let y = b.y;
         b.metric(b.x, y, b.cw, title, field, value_h);
         b.y += (if b.cw < 170 { 44 } else { 26 }) + 2 + value_h + 8;
     }
+    let overview_h=if b.cw<200{112}else if b.cw<340{78}else{60};
+    b.metric(b.x,b.y,b.cw,("全部帧缓存 · 逻辑文件大小","All caches · logical size"),DynamicField::DiskCacheOverview,overview_h);
+    b.y+=(if b.cw<170{44}else{26})+2+overview_h+8;
+    let button_h=if b.cw<200{48}else{40};
+    b.out.controls.push((CLEAR_CACHE_ID,DipRect::new(b.x,b.y,b.cw,button_h)));b.y+=button_h+5;
+    let status_h=if b.cw<200{164}else if b.cw<340{112}else{74};
+    b.out.dynamic.push((DynamicField::CacheCleanupStatus,DipRect::new(b.x,b.y,b.cw,status_h)));b.y+=status_h+8;
     b.note((
         "数值仅在设置窗口打开时更新；缺少实际测量时显示 —。私有内存与工作集是当前进程数据，不等于机器总内存。",
         "Values refresh while Settings is open. A dash means unavailable. Private memory and working set describe this process, not total system memory.",
@@ -278,10 +286,6 @@ pub fn performance_layout(panel_w: i32) -> PageLayout {
     b.note((
         "实时不落盘；完整烘焙预生成当前规格；即时缓存按需生成及复用帧。16 MiB 是热缓存预算，不是程序实际内存上限。",
         "Live does not write cached frames. Full bake prepares the selected size and coat. On demand stores and reuses frames as needed. 16 MiB is the hot frame budget, not total app memory limit.",
-    ));
-    b.note((
-        "此页不提供缓存清理或线程数调节。",
-        "Cache clearing and thread-count controls are not provided here.",
     ));
     b.end_card();
 
@@ -344,13 +348,13 @@ mod tests {
             assert_eq!(a.controls.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
                 (2232..=2238).chain(2180..=2186).collect::<Vec<_>>());
             assert_eq!(b.controls.iter().map(|(id, _)| *id).collect::<Vec<_>>(),
-                vec![2140, 2141, 2142, 2230, 2162, 2231, 2164, 2165]);
+                vec![2239, 2140, 2141, 2142, 2230, 2162, 2231, 2164, 2165]);
             for p in [&a, &b] {
                 assert!(!p.controls.iter().any(|(id, _)| [2161, 2163, 2166].contains(id)));
             }
             assert_eq!(a.dynamic.len(), 0);
-            assert_eq!(b.dynamic.len(), 8);
-            let mut fields = [false; 8];
+            assert_eq!(b.dynamic.len(), 10);
+            let mut fields = [false; 10];
             for (f, _) in b.dynamic {
                 let i = match f {
                     DynamicField::Fps => 0,
@@ -361,6 +365,8 @@ mod tests {
                     DynamicField::FrameP95 => 5,
                     DynamicField::FrameMax => 6,
                     DynamicField::DiskCacheStatus => 7,
+                    DynamicField::DiskCacheOverview => 8,
+                    DynamicField::CacheCleanupStatus => 9,
                     _ => panic!("unexpected field"),
                 };
                 assert!(!fields[i]);

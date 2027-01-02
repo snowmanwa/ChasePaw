@@ -202,7 +202,7 @@ fn make_inputs(pack:&Pack,x:&FrameEval<'_>,production:bool)->[Val;INPUT_COUNT+1]
     typed_inputs(&palette,&dimension_values(&dims,x.skin),&x.skeleton,&x.raw_pose)
 }
 
-fn hooks_for<'a>(pack:&'a Pack,skin:&Skin)->Vec<&'a HookProgram>{
+pub(crate) fn hooks_for<'a>(pack:&'a Pack,skin:&Skin)->Vec<&'a HookProgram>{
     // HOOK_PROGRAMS stores deterministic lexicographic names rather than
     // invocation order. The v1 family-specific order is defined by the
     // canonical lowering manifest and used by the official L1 fixtures.

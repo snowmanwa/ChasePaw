@@ -256,8 +256,8 @@ impl Attributes {
         Ok(Self{mem})
     }
     fn raw(&mut self)->H{self.mem.as_mut_ptr().cast()}
-    fn set(&mut self,attribute:usize,list:&mut [H;1])->WResult<()> {
-        if unsafe {UpdateProcThreadAttribute(self.raw(),0,attribute,list.as_mut_ptr().cast(),size_of::<H>(),null_mut(),null_mut())}==0{
+    fn set(&mut self,attribute:usize,list:&mut [H])->WResult<()> {
+        if unsafe {UpdateProcThreadAttribute(self.raw(),0,attribute,list.as_mut_ptr().cast(),std::mem::size_of_val(list),null_mut(),null_mut())}==0{
             return Err(win(if attribute==PROC_THREAD_ATTRIBUTE_JOB_LIST{"associate worker with kill-on-close job at creation"}else{"restrict worker inherited handles"}));
         }
         Ok(())
@@ -475,3 +475,62 @@ mod tests {
         println!("atomic kill-on-close job worker pid {pid} reaped");
     }
 }
+
+// Cold bake reuses the exact same kill-on-close/job-list/explicit inheritance
+// security contract, but passes two handles and does not block the UI.
+static COLD_BAKE_REAP_FAULT:std::sync::atomic::AtomicBool=std::sync::atomic::AtomicBool::new(false);
+pub(crate) fn cold_bake_reaping_failed()->bool{COLD_BAKE_REAP_FAULT.load(std::sync::atomic::Ordering::Acquire)}
+pub(crate) struct ColdBakeProcess{inner:WorkerProcess,terminal:bool}
+pub(crate) fn launch_cold_bake(mapping:H,staging:H)->Result<ColdBakeProcess,String>{
+ fn duplicate(h:H)->WResult<Handle>{unsafe{let p=GetCurrentProcess();let mut out=null_mut();
+  if DuplicateHandle(p,h,p,&mut out,0,1,DUPLICATE_SAME_ACCESS)==0{return Err(win("duplicate cold bake handle"))}
+  Handle::own(out,"inheritable cold bake handle")
+ }}
+ fn launch(mapping:H,staging:H)->WResult<ColdBakeProcess>{
+  if COLD_BAKE_REAP_FAULT.load(std::sync::atomic::Ordering::Acquire){return Err(error("cold bake isolation disabled after unconfirmed child termination"))}
+  let exe=std::env::current_exe().map_err(|e|WorkerError(format!("resolve cold bake executable: {e}")))?;
+  if !exe.is_absolute(){return Err(error("cold bake executable is not current absolute image"))}
+  let mut app:Vec<u16>=exe.as_os_str().encode_wide().collect();
+  if app.contains(&0)||app.contains(&(b'"' as u16)){return Err(error("invalid executable path"))}
+  app.push(0);
+  let map=duplicate(mapping)?;let file=duplicate(staging)?;let job=create_job()?;
+  let mut handles=[map.raw(),file.raw()];let mut jobs=[job.raw()];
+  let mut attrs=Attributes::new()?;attrs.set(PROC_THREAD_ATTRIBUTE_HANDLE_LIST,&mut handles)?;attrs.set(PROC_THREAD_ATTRIBUTE_JOB_LIST,&mut jobs)?;
+  let mut line=vec![b'"' as u16];line.extend_from_slice(&app[..app.len()-1]);
+  line.extend(format!("\" {} {:x} {:x}",crate::cache::BAKE_WORKER_ARG,map.raw() as usize,file.raw() as usize).encode_utf16());line.push(0);
+  let mut start:StartupEx=unsafe{zeroed()};start.start.size=size_of::<StartupEx>()as u32;start.attrs=attrs.raw();
+  let mut pi:ProcessInfo=unsafe{zeroed()};
+  if unsafe{CreateProcessW(app.as_ptr(),line.as_mut_ptr(),null_mut(),null_mut(),1,EXTENDED_STARTUPINFO_PRESENT|CREATE_NO_WINDOW,null_mut(),null(),&mut start.start,&mut pi)}==0{
+   return Err(win("start isolated cold bake process (job required)"))
+  }
+  drop(attrs);drop(file);drop(map);
+  let process=Handle::own(pi.process,"created cold bake process")?;let _thread=Handle::own(pi.thread,"created cold bake thread")?;
+  Ok(ColdBakeProcess{inner:WorkerProcess{job:Some(job),process,#[cfg(test)]pid:pi.pid},terminal:false})
+ }
+ launch(mapping,staging).map_err(|e|e.0)
+}
+impl ColdBakeProcess{
+ pub(crate) fn poll_exit(&mut self,timeout_ms:u32)->Result<Option<u32>,String>{
+  match unsafe{WaitForSingleObject(self.inner.process.raw(),timeout_ms)}{
+   WAIT_TIMEOUT=>Ok(None),
+   WAIT_OBJECT_0=>{
+    self.terminal=true;let mut code=0;
+    if unsafe{GetExitCodeProcess(self.inner.process.raw(),&mut code)}==0{return Err(win("read cold bake exit code").0)}
+    Ok(Some(code))
+   },
+   _=>Err(win("wait for cold bake process").0),
+  }
+ }
+ pub(crate) fn cancel(&mut self)->Result<(),String>{
+  if self.terminal{return Ok(())}
+  self.terminal=true;
+  if let Err(e)=self.inner.cancel_and_reap(){
+   // Never start another cold job in this parent while an old child might
+   // still be alive. The kill-on-close handle has already been released.
+   COLD_BAKE_REAP_FAULT.store(true,std::sync::atomic::Ordering::Release);
+   return Err(e.0)
+  }
+  Ok(())
+ }
+}
+impl Drop for ColdBakeProcess{fn drop(&mut self){if let Err(e)=self.cancel(){eprintln!("ChasePaw cold bake reap: {e}");}}}

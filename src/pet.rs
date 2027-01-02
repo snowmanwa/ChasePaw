@@ -128,8 +128,7 @@ impl Pet{
   // The next active render requests the real exact DPI/size target. Inactive
   // edits do not create a stale worker for the previous display or animal.
   if target_changed{
-   self.settled=None;self.cache.cancel();self.cache.set_sleep_cache(false);
-   if !s.baked{self.cache.clear();}
+   self.settled=None;self.cache.reset_target_resources();self.cache.set_sleep_cache(false);
    self.cat.reset();self.yarn.reset();
   }
   if motion_changed{self.motion.configure(s.coat,TightFollow{enabled:s.tight_follow_enabled(),sit:s.tight_sit,prone:s.tight_prone,wake:s.tight_wake,rest:s.tight_rest,dizzy:s.tight_dizzy,board:s.tight_board});}
@@ -138,7 +137,7 @@ impl Pet{
   if !s.cat_wand||target_changed{self.motion.set_lure_target(None);}
   self.cache.set_baked(s.baked);
   self.cache.set_on_demand(s.cache_on_demand&&!s.baked);
-  if old.size!=s.size&&s.baked{self.cache.defer_cold_bake();}
+  if target_changed&&s.baked{self.cache.defer_cold_bake();}
   self.settings=*s;
   if old.sounds&&!s.sounds{self.stop()}
   Ok(())
@@ -200,6 +199,13 @@ impl Pet{
  pub fn diagnostic_cache(&self)->(usize,usize){self.cache.diagnostic_cache()}
  pub(crate) fn diagnostic_present(&self)->PresentStats{self.cat.present.combined(self.yarn.present)}
  pub fn disk_cache_stats(&self)->crate::cache::DiskCacheStats{self.cache.disk_cache_stats()}
+ pub fn request_disk_cache_overview(&mut self)->Result<(),String>{self.cache.request_disk_cache_overview()}
+ pub fn poll_disk_cache_overview(&mut self)->Option<Result<crate::cache::CacheOverview,String>>{self.cache.poll_disk_cache_overview()}
+ pub fn begin_disk_cache_cleanup(&mut self)->Result<(),String>{self.cache.begin_disk_cache_cleanup()}
+ pub fn poll_disk_cache_cleanup(&mut self)->Option<Result<crate::cache::CleanupReport,String>>{self.cache.poll_disk_cache_cleanup()}
+ pub fn disk_cache_cleanup_active(&self)->bool{self.cache.disk_cache_cleanup_active()}
+ pub fn bake_error(&self)->Option<String>{self.cache.bake_error()}
+
  pub fn fun_frame(&self)->Option<crate::fun_features::FunFrame>{self.fun_frame}
  pub(crate) fn world_anchor(&self)->Option<(f64,f64)>{self.motion.world_anchor()}
  pub(crate) fn request_fun_action_at(&mut self,a:crate::fun_pose::Action,t:f64,p:(i32,i32))->bool{self.motion.request_fun_action_at(a,t,p)}

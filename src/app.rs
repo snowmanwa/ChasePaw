@@ -79,6 +79,7 @@ struct App{
  dialog:Option<SettingsDialog>,update_checker:crate::updates::Checker,update_ui:crate::update_ui::Controller,volume:Option<Volume>,pet:Pet,dot:Dot,cursor:Cursor,scheduler:Scheduler,extras:crate::fun_native::NativeExtras,host:host::Host,
  settings:Settings,save_debounce:SaveDebounce,fun_planner:crate::fun_features::Planner,fun_screen:Option<crate::motion::Screen>,
  theme_session_locked:bool,theme_desktop_wait:bool,theme_blocked:bool,theme_ack_pending:bool,theme_setup_ok:Option<bool>,theme_error:Option<String>,
+ cache_ui:modern_settings::CacheUi,next_cache_poll:f64,next_cache_overview:f64,force_cache_overview:bool,manual_update_deferred:bool,last_bake_error:Option<String>,
  input:InputState,input_context:ContextTracker,input_screen:Option<crate::motion::Screen>,input_swapped:bool,input_double_seconds:f64,mode:Mode,asset_init_ms:f64,paused:bool,quiet:bool,last_quiet_check:f64,rate_monitor:usize,display_hz:u32,auto_pacer:desktop_policy::AutoPacer,frame_timing:desktop_policy::FrameTiming,dirty:bool,quit:bool,sleeping:bool,sleep_reclaim_at:Option<f64>,start:f64,last:f64,next:f64,next_probe:f64,last_repair:f64,last_tip:f64,last_ui_status:f64,measured_fps:Option<f64>,next_bake_poll:f64,bake:BakeStatus,frames:u64,total:u64,worst:f64,shortest:f64,sleep_frames:u64,rest_observed:bool,intervals:Vec<f64>,bench_drag:bool,bench_rolled:bool,sleep_probe:SleepProbe,
 }
 impl App{
@@ -95,6 +96,7 @@ impl App{
   let volume=if benchmark{None}else{Volume::new(host.control)};pet.set_audible(volume.as_ref().map_or(false,|v|v.audible()));let t=host::now();let update_checker=crate::updates::Checker::new(host.control as usize,!benchmark&&settings.updates);let mut app=Self{dialog:None,update_checker,update_ui:crate::update_ui::Controller::new(),volume,pet,dot,cursor:Cursor::with_recovery(recovery.state),scheduler,extras,host,settings,save_debounce:SaveDebounce::default(),fun_planner:crate::fun_features::Planner::default(),fun_screen:None,
    theme_session_locked:false,theme_desktop_wait:false,theme_blocked:theme_journal_pending(recovery.state),
    theme_ack_pending:recovery.recovered_interrupted,theme_setup_ok:None,theme_error:recovery.detail,
+   cache_ui:modern_settings::CacheUi::default(),next_cache_poll:t,next_cache_overview:t,force_cache_overview:false,manual_update_deferred:false,last_bake_error:None,
    input:InputState::default(),input_context:ContextTracker::default(),input_screen:None,input_swapped:false,input_double_seconds:0.5,mode,asset_init_ms:0.,paused:false,quiet:false,last_quiet_check:-10.,rate_monitor:0,display_hz:60,auto_pacer:desktop_policy::AutoPacer::default(),frame_timing:desktop_policy::FrameTiming::default(),dirty:true,quit:false,sleeping:false,sleep_reclaim_at:None,start:t,last:t-1./60.,next:t,next_probe:t,last_repair:t,last_tip:t,last_ui_status:t-2.,measured_fps:None,next_bake_poll:t,bake:BakeStatus::default(),frames:0,total:0,worst:0.,shortest:f64::INFINITY,sleep_frames:0,rest_observed:false,intervals:Vec::new(),bench_drag:false,bench_rolled:false,sleep_probe:SleepProbe::default()};
   if app.theme_ack_pending&&!benchmark{app.cursor.set_startup_ack_needed(true);app.persist_settings(settings.updates);}else if !native_errors.is_empty()&&!benchmark{app.persist_settings(settings.updates);}
   app.input.set_enhanced(settings.enhanced_interaction);if settings.enhanced_interaction||settings.contextual_drag{app.input_swapped=primary_swap();app.input_double_seconds=double_click_seconds();}
@@ -102,8 +104,8 @@ impl App{
  }
  fn tr<'a>(&self,zh:&'a str,en:&'a str)->&'a str{if self.settings.english{en}else{zh}}
  fn tooltip(&mut self,state:&str){let coat=if self.settings.english{COAT_EN}else{COAT_ZH}[usize::from(self.settings.coat.min((COAT_COUNT-1) as u8))];self.host.tooltip(&format!("ChasePaw {} · {coat} · {state}",env!("CARGO_PKG_VERSION")));}
- fn hint(&self)->String{if self.quiet{return if self.paused{self.tr("全屏静默；退出后保持手动暂停。","Fullscreen quiet; manual pause remains after leaving.")}else{self.tr("全屏/游戏自动静默中","Auto-quiet in fullscreen/game")}.into()}match self.bake.state{1=>format!("{} {}/{} ({}%)",self.tr("本地烘焙","Local baking"),self.bake.done,self.bake.total,if self.bake.total>0{100*self.bake.done/self.bake.total}else{0}),2=>self.tr("本地缓存已就绪","Local cache ready").into(),3=>self.tr("烘焙失败，使用实时渲染","Baking failed; using live rendering").into(),_=>String::new()}}
- fn refresh_dialog(&mut self){if self.dialog.is_some(){let hint=self.hint();let startup=startup_state();let fps=if self.inactive()||self.sleeping{None}else{self.measured_fps};let elapsed=host::now()-self.start;let theme=self.theme_status();let timing=self.frame_timing_snapshot();let disk=self.pet.disk_cache_stats();if let Some(d)=self.dialog.as_mut(){d.refresh(&self.settings,self.paused,startup,&hint);d.set_save_failed(self.save_debounce.failed);d.set_cursor_theme_status(theme);d.set_status(fps,elapsed,self.quiet);d.set_frame_timing(timing);d.set_disk_cache_status(disk.mode,disk.index_ready,disk.frames,disk.bytes,disk.pending);}}}
+ fn hint(&self)->String{if self.quiet{return if self.paused{self.tr("全屏静默；退出后保持手动暂停。","Fullscreen quiet; manual pause remains after leaving.")}else{self.tr("全屏/游戏自动静默中","Auto-quiet in fullscreen/game")}.into()}if self.settings.cache_mode()==2{if let Some(e)=self.pet.bake_error(){return format!("{}: {e}",self.tr("即时缓存失败，使用实时渲染","On-demand cache error; using live rendering"));}}match self.bake.state{1=>format!("{} {}/{} ({}%)",self.tr("本地烘焙","Local baking"),self.bake.done,self.bake.total,if self.bake.total>0{100*self.bake.done/self.bake.total}else{0}),2=>self.tr("本地缓存已就绪","Local cache ready").into(),3=>{let label=self.tr("烘焙失败，使用实时渲染","Baking failed; using live rendering");self.pet.bake_error().map(|e|format!("{label}: {e}")).unwrap_or_else(||label.into())},_=>String::new()}}
+ fn refresh_dialog(&mut self){if self.dialog.is_some(){let hint=self.hint();let startup=startup_state();let fps=if self.inactive()||self.sleeping{None}else{self.measured_fps};let elapsed=host::now()-self.start;let theme=self.theme_status();let timing=self.frame_timing_snapshot();let disk=self.pet.disk_cache_stats();if let Some(d)=self.dialog.as_mut(){d.refresh(&self.settings,self.paused,startup,&hint);d.set_save_failed(self.save_debounce.failed);d.set_cursor_theme_status(theme);d.set_status(fps,elapsed,self.quiet);d.set_frame_timing(timing);d.set_disk_cache_status(disk.mode,disk.index_ready,disk.frames,disk.bytes,disk.pending);d.set_cache_ui(&self.cache_ui);}}}
  fn open_dialog(&mut self){if let Some(d)=self.dialog.as_ref().filter(|d|d.is_open()){d.focus();return}let hint=self.hint();match SettingsDialog::open(HINSTANCE(self.host.instance),HWND(self.host.control),&self.settings,self.paused,startup_state(),&hint){Ok(d)=>{self.dialog=Some(d);self.refresh_dialog();},Err(e)=>host::message(&format!("Settings: {e}"))}}
  fn theme_status(&self)->ThemeStatus{
   match self.cursor.theme_recovery_state(){
@@ -319,8 +321,102 @@ impl App{
   self.dirty=true;self.refresh_status();
  }
  fn inactive(&self)->bool{self.paused||self.quiet}
+ fn disk_cleanup_locked(&self)->bool{self.cache_ui.cleanup.running()||self.pet.disk_cache_cleanup_active()}
+ fn publish_cache_ui(&mut self){
+  if let Some(d)=self.dialog.as_mut(){d.set_cache_ui(&self.cache_ui);}
+ }
+ fn cache_overview_visible(&self)->bool{self.dialog.as_ref().is_some_and(|d|d.cache_overview_visible())}
+ fn ack_disk_cleanup(&mut self,serial:u32,mode:Option<u8>){
+  if let Some(d)=self.dialog.as_mut(){d.ack_disk_cleanup_request(serial,mode,&self.cache_ui);}
+ }
+ fn handle_disk_cleanup_request(&mut self,serial:u32){
+  if self.mode.benchmark(){return;}
+  let owner=match self.dialog.as_ref().filter(|d|d.is_open()&&d.accepts_disk_cleanup_request(serial)){
+   Some(d)=>d.hwnd(),None=>return,
+  };
+  if self.disk_cleanup_locked(){self.ack_disk_cleanup(serial,None);return}
+  // No dialog/state borrow or cache mutation during the native modal prompt.
+  if !modern_settings::confirm_disk_cleanup(owner,self.settings.english){
+   self.ack_disk_cleanup(serial,None);return
+  }
+  if !self.dialog.as_ref().is_some_and(|d|d.is_open()&&d.accepts_disk_cleanup_request(serial)){return}
+  // Commit live mode before doing anything irreversible. Use the previous
+  // committed settings, not an unrelated draft. Even an already-live session
+  // must persist mode 0; an old saved baked mode must not start on next launch.
+  let old=self.settings;let mut live=old;live.set_cache_mode(0);
+  if let Err(e)=self.pet.config(&live){
+   self.cache_ui.cleanup=modern_settings::CacheCleanupUi::Failed(e);
+   self.ack_disk_cleanup(serial,None);return
+  }
+  self.settings=live;
+  self.persist_settings(old.updates);
+  if self.save_debounce.failed{
+   // No deletion has begun. Restore the previous runtime mode if possible.
+   // If native rollback also fails, report the actual live mode, not success.
+   let rolled_back=self.pet.config(&old).is_ok();if rolled_back{self.settings=old;}
+   self.cache_ui.cleanup=modern_settings::CacheCleanupUi::Failed(if rolled_back{
+    self.tr("实时模式保存失败，未删除任何缓存；已恢复原运行模式。请重试保存。","Could not save live mode. No files deleted; original runtime mode restored. Retry saving.").into()
+   }else{
+    self.tr("实时模式仅本次生效，保存/回退失败，未删除缓存。请重试。","Live mode is active for this session only; save/rollback failed. No files deleted. Retry.").into()
+   });
+   self.ack_disk_cleanup(serial,if rolled_back{None}else{Some(0)});
+   self.refresh_status();return
+  }
+  self.bake=BakeStatus::default();self.next_bake_poll=host::now();self.reset_adaptive_timing();self.dirty=true;
+  match self.pet.begin_disk_cache_cleanup(){
+   Ok(())=>{
+    self.cache_ui.cleanup=modern_settings::CacheCleanupUi::Running;
+    // Backend drops any concurrent read-only overview request on cleanup.
+    self.cache_ui.overview_pending=false;
+    self.cache_ui.overview=None;
+    self.force_cache_overview=false;
+   },
+   Err(e)=>{self.cache_ui.cleanup=modern_settings::CacheCleanupUi::Failed(e);self.force_cache_overview=true;},
+  }
+  self.next_cache_poll=host::now();self.next_cache_overview=self.next_cache_poll;
+  self.ack_disk_cleanup(serial,Some(0));self.refresh_status();
+ }
+ // UI snapshots never enumerate directories. Actor requests/polls are bounded
+ // and this wake disappears after completion when Settings is closed.
+ fn service_cache_tasks(&mut self,t:f64){
+  if t<self.next_cache_poll{return}
+  self.next_cache_poll=t+0.25;
+  let locked=self.disk_cleanup_locked();
+  let mut changed=false;
+  if self.cache_ui.overview_pending{
+   if let Some(result)=self.pet.poll_disk_cache_overview(){
+    self.cache_ui.overview_pending=false;
+    if !locked{self.cache_ui.overview=Some(result);}
+    changed=true;
+   }
+  }
+  if locked{
+   if let Some(result)=self.pet.poll_disk_cache_cleanup(){
+    self.cache_ui.cleanup=match result{Ok(report)=>modern_settings::CacheCleanupUi::Done(report),Err(e)=>modern_settings::CacheCleanupUi::Failed(e)};
+    self.cache_ui.overview=None;self.cache_ui.overview_pending=false;
+    self.force_cache_overview=true;self.next_cache_overview=t;changed=true;
+   }
+  }
+  if !self.disk_cleanup_locked()&&!self.cache_ui.overview_pending&&
+     (self.force_cache_overview||self.cache_overview_visible()&&t>=self.next_cache_overview){
+   self.force_cache_overview=false;self.next_cache_overview=t+5.;
+   match self.pet.request_disk_cache_overview(){
+    Ok(())=>self.cache_ui.overview_pending=true,
+    Err(e)=>self.cache_ui.overview=Some(Err(e)),
+   }
+   changed=true;
+  }
+  if changed{self.publish_cache_ui();}
+  if locked&&!self.disk_cleanup_locked(){if self.manual_update_deferred{self.check_update_manual();}self.poll_update();}
+ }
+ fn cache_task_deadline(&self)->Option<f64>{
+  if self.disk_cleanup_locked()||self.cache_ui.overview_pending||self.force_cache_overview{Some(self.next_cache_poll)}
+  else if self.cache_overview_visible(){Some(self.next_cache_overview.max(self.next_cache_poll))}
+  else{None}
+ }
+
  fn poll_update(&mut self){
-  if self.mode.benchmark()||self.quiet||self.dialog.as_ref().is_some_and(|d|d.is_open()){return;}
+  if self.mode.benchmark()||self.disk_cleanup_locked()||self.quiet||self.dialog.as_ref().is_some_and(|d|d.is_open()){return;}
   if let Some(p)=self.update_ui.take_ready(){
    match self.settings.save(){
     Ok(())=>{self.save_debounce.complete(true);self.update_checker.set_enabled(self.settings.updates);self.finish_theme_ack();}
@@ -341,7 +437,7 @@ impl App{
   }
  }
  fn check_update_manual(&mut self){
-  if self.mode.benchmark(){return;}self.update_ui.start(self.host.control as usize,self.settings.english,None,true);
+  if self.mode.benchmark(){return;}if self.disk_cleanup_locked(){self.manual_update_deferred=true;return;}self.manual_update_deferred=false;self.update_ui.start(self.host.control as usize,self.settings.english,None,true);
  }
  fn base_hz(&self)->u32{desktop_policy::effective_hz(self.settings.rate,self.display_hz,self.scheduler.high_resolution())}
  fn hz(&self)->u32{let base=self.base_hz();if self.settings.rate==RateMode::Auto{self.auto_pacer.cap(base)}else{base}}
@@ -436,7 +532,14 @@ impl App{
   // Report actual state to the UI, including the recovery-to-System cursor path.
   self.settings==new
  }
- fn apply_settings(&mut self,new:Settings){let old=self.settings;if old==new{if self.save_debounce.failed{self.persist_settings(old.updates);}else{self.flush_pending_settings();}return;}let old_hz=self.hz();self.settings=new;if let Err(e)=self.pet.config(&self.settings){self.settings=old;let _=self.pet.config(&old);host::message(&e);self.refresh_status();return}let native_errors=self.extras.reconcile(&mut self.settings,&[self.host.cat,self.host.yarn]);if !native_errors.is_empty(){let _=self.pet.config(&self.settings);host::message(&format!("{}\n{}",self.tr("部分新增功能未能应用，实际状态已返回。","Some optional features could not be applied; actual state is shown."),native_errors.join("\n")));}
+ fn apply_settings(&mut self,new:Settings){
+  // Both the legacy dialog and tray cache shortcut arrive here, so the App
+  // gates every path (including queued Apply requests), not just UI buttons.
+  if self.disk_cleanup_locked()&&new.cache_mode()!=0{
+   host::message(self.tr("正在清理缓存，暂不能启用磁盘缓存。请等待清理完成。","Cache cleanup is running. Wait for completion before enabling disk caching."));
+   self.refresh_status();return
+  }
+  let old=self.settings;if old==new{if self.save_debounce.failed{self.persist_settings(old.updates);}else{self.flush_pending_settings();}return;}let old_hz=self.hz();self.settings=new;if let Err(e)=self.pet.config(&self.settings){self.settings=old;let _=self.pet.config(&old);host::message(&e);self.refresh_status();return}let native_errors=self.extras.reconcile(&mut self.settings,&[self.host.cat,self.host.yarn]);if !native_errors.is_empty(){let _=self.pet.config(&self.settings);host::message(&format!("{}\n{}",self.tr("部分新增功能未能应用，实际状态已返回。","Some optional features could not be applied; actual state is shown."),native_errors.join("\n")));}
   if old.fun_actions!=self.settings.fun_actions||old.coat!=self.settings.coat||old.size!=self.settings.size{self.fun_planner.reset();self.fun_screen=None;}
   if !self.settings.cat_wand&&!self.settings.pawprints{self.extras.clear_decorations();}
   if !self.settings.sounds{self.pet.stop()}
@@ -563,6 +666,7 @@ impl App{
    Event::Update=>self.poll_update(),
    Event::Settings(w,l)=>{
     if w==modern_settings::THEME_REQUEST{if let Some((op,serial))=modern_settings::decode_theme_request(l){self.handle_theme_request(op,serial);}return;}
+    if w==modern_settings::CLEAR_CACHE_REQUEST{if let Some(serial)=modern_settings::decode_disk_cleanup_request(l){self.handle_disk_cleanup_request(serial);}return;}
     if w==modern_settings::PREVIEW_SOUND{
      if (0..COAT_COUNT as isize).contains(&l)&&!self.inactive()&&!self.mode.benchmark(){self.refresh_audio(false);self.pet.preview_sound(l as u8,host::now());}return;
     }
@@ -604,7 +708,7 @@ impl App{
    _=>{}
   }
  }
- fn poll_bake(&mut self){let before=self.bake;self.bake=self.pet.poll_bake();if before.state!=self.bake.state||before.done!=self.bake.done{if self.bake.state==2{self.dirty=true}if !self.mode.benchmark(){self.refresh_dialog()}}}
+ fn poll_bake(&mut self){let before=self.bake;self.bake=self.pet.poll_bake();let error=if self.settings.cache_mode()!=0{self.pet.bake_error()}else{None};let error_changed=error!=self.last_bake_error;self.last_bake_error=error;if before.state!=self.bake.state||before.done!=self.bake.done||error_changed{if self.bake.state==2{self.dirty=true}if !self.mode.benchmark(){self.refresh_dialog()}}}
  fn benchmark_position(&mut self,t:f64)->(i32,i32){let u=t-self.start;if self.mode==Mode::Idle{return (if u>=18.{760}else{700},600)}if self.mode==Mode::Sleep{return (if self.sleep_probe.wake_trigger.is_some(){760}else{700},600)}let drag=(3.0..6.0).contains(&u);if drag!=self.bench_drag{self.bench_drag=drag;self.pet.drag(drag,t);}if u>=8.&&!self.bench_rolled{self.bench_rolled=true;self.pet.play(15,t)}((700.+350.*(u*4.).sin()) as i32,(600.+210.*(u*6.).sin()) as i32)}
  fn benchmark_finish(&self,t:f64)->Result<(),String>{let mut f=std::fs::File::create("benchmark.txt").map_err(|e|e.to_string())?;let mut intervals=self.intervals.clone();intervals.sort_by(|a,b|a.total_cmp(b));let pct=|q:f64|if intervals.is_empty(){0.}else{intervals[((intervals.len()-1)as f64*q).round()as usize]*1000.};writeln!(f,"seconds {:.4} frames {} fps {:.4} minimum_interval_ms {:.4}\np95_ms {:.4} p99_ms {:.4}\nmax_interval_ms {:.4}\nsleep_frames {}\nrest_observed {}\nbaked_state {} (0 off, 1 baking, 2 ready, 3 failed)\nrate_mode {}\ndisplay_hz {}\ncap_hz {}\nhigh_res_timer {}",t-self.start,self.total,self.total as f64/(t-self.start),self.shortest*1000.,pct(0.95),pct(0.99),pct(1.0),self.sleep_frames,self.rest_observed,self.bake.state,self.settings.rate.key(),self.display_hz,self.hz(),self.scheduler.high_resolution()).map_err(|e|e.to_string())?;writeln!(f,"asset_init_ms {:.4}",self.asset_init_ms).map_err(|e|e.to_string())?;
   let present=self.pet.diagnostic_present();let (down,up)=self.auto_pacer.adjustments();
@@ -617,7 +721,7 @@ impl App{
  fn run(&mut self,mut update_health:Option<&str>)->Result<(),String>{
   loop{
    let dialog=self.dialog.as_ref().filter(|d|d.is_open()).map(|d|d.hwnd());if drain_messages(64,dialog){self.quit=true;}self.update_auto_quiet(host::now(),false);for e in host::events(){self.event(e)}if self.quit{break}
-   let t=host::now();if self.save_debounce.due(t){self.flush_pending_settings();}if t-self.last_ui_status>=1.{self.last_ui_status=t;let fps=if self.inactive()||self.sleeping{None}else{self.measured_fps};let elapsed=t-self.start;if self.dialog.is_some(){let timing=self.frame_timing_snapshot();let disk=self.pet.disk_cache_stats();if let Some(d)=self.dialog.as_mut(){d.set_status(fps,elapsed,self.quiet);d.set_frame_timing(timing);d.set_disk_cache_status(disk.mode,disk.index_ready,disk.frames,disk.bytes,disk.pending);}}}if self.mode.benchmark()&&t-self.start>=(match self.mode{Mode::Idle=>20.,Mode::Sleep=>65.,_=>10.}){return self.benchmark_finish(t)}
+   let t=host::now();if self.save_debounce.due(t){self.flush_pending_settings();}self.service_cache_tasks(t);if t-self.last_ui_status>=1.{self.last_ui_status=t;let fps=if self.inactive()||self.sleeping{None}else{self.measured_fps};let elapsed=t-self.start;if self.dialog.is_some(){let timing=self.frame_timing_snapshot();let disk=self.pet.disk_cache_stats();if let Some(d)=self.dialog.as_mut(){d.set_status(fps,elapsed,self.quiet);d.set_frame_timing(timing);d.set_disk_cache_status(disk.mode,disk.index_ready,disk.frames,disk.bytes,disk.pending);d.set_cache_ui(&self.cache_ui);}}}if self.mode.benchmark()&&t-self.start>=(match self.mode{Mode::Idle=>20.,Mode::Sleep=>65.,_=>10.}){return self.benchmark_finish(t)}
    if !self.inactive()&&(t>=self.next_bake_poll||self.pet.bake_delay_remaining().is_some_and(|d|d.is_zero())){self.next_bake_poll=t+0.25;self.poll_bake()}
    if !self.mode.benchmark()&&!self.cursor.alive(){let _=self.cursor.restore();return Err("cursor recovery stopped; application exits safely".into())}
    if !self.inactive(){
@@ -698,6 +802,7 @@ impl App{
      (active&&self.sleeping).then_some(self.next_probe),
      if active&&self.sleeping{self.sleep_reclaim_at}else{None},
      self.dialog.as_ref().filter(|d|d.is_open()).map(|_|self.last_ui_status+1.),
+     self.cache_task_deadline(),
      (self.mode==Mode::Sleep&&self.sleep_probe.wake_trigger.is_none()).then_some(self.start+60.),
      deferred,
       if enhanced{self.input.hold_deadline()}else{None},
@@ -714,7 +819,7 @@ impl App{
 }
 impl Drop for App{fn drop(&mut self){self.dialog.take();self.volume.take();let _=host::listen(false);self.pet.cancel_bake();self.pet.stop();self.pet.hide();self.dot.hide();let _=self.cursor.restore();self.update_checker.shutdown();self.flush_pending_settings();}}
 pub fn entry()->i32{
- let args:Vec<String>=std::env::args().skip(1).collect();if args.first().map(String::as_str)==Some(crate::settings_preview_worker::ARG){return crate::settings_preview_worker::worker_entry(&args[1..]);}if let Some(code)=crate::update_install::helper_entry(&args){return code;}let update_health=crate::update_install::health_arg(&args);if args.first().map(String::as_str)==Some("--guard"){return crate::cursor::guard_entry(&args[1..])}if args.len()==1{match args[0].as_str(){"--restore"=>return cursor::restore_for_external(false),"--restore-before-uninstall"=>return cursor::restore_for_external(true),_=>{}}}
+ let args:Vec<String>=std::env::args().skip(1).collect();if args.first().map(String::as_str)==Some(crate::cache::BAKE_WORKER_ARG){return crate::cache::bake_worker_entry(&args[1..]);}if args.first().map(String::as_str)==Some(crate::settings_preview_worker::ARG){return crate::settings_preview_worker::worker_entry(&args[1..]);}if let Some(code)=crate::update_install::helper_entry(&args){return code;}let update_health=crate::update_install::health_arg(&args);if args.first().map(String::as_str)==Some("--guard"){return crate::cursor::guard_entry(&args[1..])}if args.len()==1{match args[0].as_str(){"--restore"=>return cursor::restore_for_external(false),"--restore-before-uninstall"=>return cursor::restore_for_external(true),_=>{}}}
  let mode=match args.first().map(String::as_str){Some("--benchmark")=>Mode::Bench,Some("--benchmark-baked"|"--benchmark-30")=>Mode::Baked,Some("--benchmark-idle")=>Mode::Idle,Some("--benchmark-sleep")=>Mode::Sleep,Some("--benchmark-fps30")=>Mode::Fps30,Some("--benchmark-auto")=>Mode::Auto,Some("--cc-update-health") if update_health.is_some()=>Mode::Normal,Some("--startup"|"--elevated")|None=>Mode::Normal,_=>{host::message("Unknown command. Use --benchmark, --benchmark-baked, --benchmark-idle, --benchmark-sleep, --benchmark-fps30, --benchmark-auto, or --restore.");return 2}};
  let run=||->Result<(),String>{
   let handoff=update_health.as_deref().map(crate::update_install::validate_health).transpose()?;

@@ -26,7 +26,7 @@ pub enum TextKind {Heading,Label,Note}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
 pub struct TextItem {pub rect:DipRect,pub zh:&'static str,pub en:&'static str,pub kind:TextKind}
 #[derive(Clone,Copy,Debug,PartialEq,Eq)]
-pub enum DynamicField {Opacity,Fps,PrivateMemory,WorkingSet,CacheStatus,RenderMode,PointerPreview,FrameP95,FrameMax,DiskCacheStatus}
+pub enum DynamicField {Opacity,Fps,PrivateMemory,WorkingSet,CacheStatus,RenderMode,PointerPreview,FrameP95,FrameMax,DiskCacheStatus,DiskCacheOverview,CacheCleanupStatus}
 #[derive(Debug,Default)]
 pub struct PageLayout {
     pub panels:Vec<DipRect>,

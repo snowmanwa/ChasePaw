@@ -1,6 +1,6 @@
 [package]
 name = "catcursor-rust"
-version = "1.4.0"
+version = "1.4.1"
 edition = "2021"
 default-run = "CatCursorRust"
 license = "MIT"
@@ -28,3 +28,6 @@ opt-level = 2
 lto = "thin"
 codegen-units = 1
 strip = "symbols"
+
+[build-dependencies]
+sha2 = "0.10"
