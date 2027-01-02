@@ -83,6 +83,50 @@ fn checked_file(path:&Path)->Result<bool>{
         Err(e)=>Err(e.into()),
     }
 }
+// A crash can leave the durable recovery journal after the process and
+// Local Recovery mutex vanish. An unrecognised, inaccessible or linked entry
+// is not permission to edit the preferences that govern the recovery flow.
+fn check_journal_absent(root:&Path)->Result<()>{
+    let parent=root.join("CatCursorPure");
+    if !checked_dir(&parent)?{return Ok(());}
+    match fs::symlink_metadata(parent.join("cursor-theme-recovery-v2.bin")){
+        Ok(_)=>Err(ConfigError::Busy("A cursor recovery record exists; use the original ChasePaw recovery flow first.")),
+        Err(e)if e.kind()==io::ErrorKind::NotFound=>Ok(()),
+        Err(e)=>Err(e.into()),
+    }
+}
+#[cfg(windows)]
+fn recovery_known_folder()->Result<PathBuf>{
+    // Preferences follow env LOCALAPPDATA; the core's cursor_recovery module
+    // intentionally uses FOLDERID_LocalAppData instead. Check both locations
+    // without opening/decrypting the journal or accessing the cursor registry.
+    use std::{ffi::{c_void,OsString},os::windows::ffi::OsStringExt,ptr::null_mut};
+    #[repr(C)]struct Guid{data1:u32,data2:u16,data3:u16,data4:[u8;8]}
+    const LOCAL_APPDATA:Guid=Guid{data1:0xf1b32785,data2:0x6fba,data3:0x4fcf,data4:[0x9d,0x55,0x7b,0x8e,0x7f,0x15,0x70,0x91]};
+    #[link(name="shell32")]extern "system" {fn SHGetKnownFolderPath(id:*const Guid,flags:u32,token:*mut c_void,path:*mut *mut u16)->i32;}
+    #[link(name="ole32")]extern "system" {fn CoTaskMemFree(p:*mut c_void);}
+    let mut ptr:*mut u16=null_mut();
+    let hr=unsafe{SHGetKnownFolderPath(&LOCAL_APPDATA,0,null_mut(),&mut ptr)};
+    if hr<0||ptr.is_null(){
+        if !ptr.is_null(){unsafe{CoTaskMemFree(ptr.cast());}}
+        return Err(ConfigError::Invalid("cannot verify the actual Windows LocalAppData recovery folder"));
+    }
+    let mut len=0;
+    while len<32768&&unsafe{*ptr.add(len)}!=0{len+=1;}
+    let path=if len==32768{None}else{Some(PathBuf::from(OsString::from_wide(unsafe{std::slice::from_raw_parts(ptr,len)})))};
+    unsafe{CoTaskMemFree(ptr.cast());}
+    let path=path.ok_or(ConfigError::Invalid("invalid Windows LocalAppData recovery path"))?;
+    if !path.is_absolute()||!checked_dir(&path)?{
+        return Err(ConfigError::Invalid("Windows LocalAppData recovery folder unavailable"));
+    }
+    // Match the core's refusal to treat reparse-point ancestors as ordinary
+    // local recovery paths. We only inspect directory metadata.
+    for ancestor in path.ancestors().skip(1){
+        if ancestor.as_os_str().is_empty(){continue;}
+        if !checked_dir(ancestor)?{return Err(ConfigError::Invalid("recovery path ancestor unavailable"));}
+    }
+    Ok(path)
+}
 fn read_at(root:&Path,dir:&str)->Result<Option<String>>{
     let base=root.join(dir);
     if !checked_dir(&base)? {return Ok(None);}
@@ -259,9 +303,21 @@ impl OfflineConfig{
         }
         self.commit(new)
     }
+    fn check_recovery_records(&self)->Result<()>{
+        check_journal_absent(&self.root)?;
+        #[cfg(windows)]{
+            #[cfg(test)] if self.isolated{return Ok(());}
+            let actual=recovery_known_folder()?;
+            check_journal_absent(&actual)?;
+        }
+        Ok(())
+    }
     fn gate(&self)->Result<Gate>{
+        self.check_recovery_records()?;
         #[cfg(test)] if self.isolated{return Ok(Gate::Fixture);}
-        acquire_gate()
+        let gate=acquire_gate()?;
+        self.check_recovery_records()?;
+        Ok(gate)
     }
     fn commit(&mut self,new:Settings)->Result<Settings>{
         // A different session or direct unmanaged text editor is outside the
@@ -288,6 +344,7 @@ impl OfflineConfig{
                 if read_document(&self.root)?!=self.doc{return Err(ConfigError::Conflict);}
                 if !checked_dir(&parent)?{return Err(ConfigError::Invalid("preferences directory disappeared"));}
                 let _=checked_file(&dest)?;
+                self.check_recovery_records()?;
                 #[cfg(windows)]{
                     #[cfg(test)] if !self.isolated {check_other_gates()?;}
                     #[cfg(not(test))] check_other_gates()?;
@@ -425,6 +482,21 @@ mod tests{
         let t=Temp::new();t.seed("CatCursorPure",b"\xef\xbb\xbfupdates_schema=1\r\nupdates=0\r\nextra_future=ok\r\n");
         let mut b=OfflineConfig::load_isolated(&t.0).unwrap();assert!(b.settings().updates);b.apply_live(3,77).unwrap();
         let now=t.read("CatCursorPure");assert!(has_schema(&now));assert_eq!(now.matches("updates_schema=").count(),1);assert!(now.contains("extra_future=ok\r\n"));assert_eq!(Settings::parse(&now),b.settings());
+    }
+    #[test]fn orphaned_recovery_record_blocks_all_offline_mutations(){
+        let t=Temp::new();let orig="black\n78\n1\nupdates_schema=1\nchasepaw_cursor_theme=0\n";
+        t.seed("CatCursorPure",orig.as_bytes());
+        let p=t.0.join("CatCursorPure/cursor-theme-recovery-v2.bin");
+        let mut b=OfflineConfig::load_isolated(&t.0).unwrap();
+        fs::write(&p,b"opaque recovery record fixture").unwrap();
+        assert!(!b.settings().cursor_theme);
+        assert!(matches!(b.can_write(),Err(ConfigError::Busy(_))));
+        assert!(matches!(b.apply_live(1,1),Err(ConfigError::Busy(_))));
+        let mut d=b.settings();d.sounds=false;
+        assert!(matches!(b.apply_preferences(d),Err(ConfigError::Busy(_))));
+        assert!(matches!(b.reset_defaults(),Err(ConfigError::Busy(_))));
+        assert_eq!(t.read("CatCursorPure"),orig);assert_eq!(fs::read(&p).unwrap(),b"opaque recovery record fixture");
+        fs::remove_file(&p).unwrap();assert_eq!(b.apply_live(1,1).unwrap().coat,1);
     }
     #[test]fn offline_reset_never_disables_opted_in_theme(){
         let t=Temp::new();let original="black\n55\n0\nupdates_schema=1\nchasepaw_cursor_theme=1\nfuture=keep\n";

@@ -97,6 +97,15 @@ fn resets(out:&Path,theme:bool){
   expected(&c,out);
  }
 }
+fn orphan_during_edit(out:&Path){
+ let mut c=cfg();c.can_write().unwrap();let old=exact(&path());
+ let j=root().join("CatCursorPure/cursor-theme-recovery-v2.bin");
+ assert!(!j.exists());fs::write(&j,b"QA-only orphan sentinel; not a real recovery record").unwrap();let marker=exact(&j);
+ assert!(matches!(c.apply_live(2,116),Err(ConfigError::Busy(_))));
+ check_unchanged(&path(),&old);check_unchanged(&j,&marker);clean_temp();
+ fs::remove_file(&j).unwrap();c.apply_live(2,116).unwrap();
+ expected(&c,out);
+}
 fn no_op(){
  let old=exact(&path());let mut c=cfg();
  let s=c.settings();c.apply_preferences(s).unwrap();check_unchanged(&path(),&old);clean_temp();
@@ -109,7 +118,7 @@ fn main(){
   "busy"=>busy(&out),"normal"=>normal(&out),"conflict"=>conflict(&out),
   "legacy-rust"=>legacy(&out,ConfigSource::LegacyRust),"legacy-upstream"=>legacy(&out,ConfigSource::LegacyUpstream),
   "write-blocked"=>write_blocked(&out),"invalid"=>invalid(&out),"no-op"=>no_op(),
-  "reset-safe"=>resets(&out,false),"reset-blocked"=>resets(&out,true),_=>panic!("unknown scenario")
+  "reset-safe"=>resets(&out,false),"reset-blocked"=>resets(&out,true),"orphan-during-edit"=>orphan_during_edit(&out),_=>panic!("unknown scenario")
  }
  fs::write(out.join("result.txt"),format!("PASS {scenario} using real non-test OfflineConfig API, no native service shim")).unwrap();
 }

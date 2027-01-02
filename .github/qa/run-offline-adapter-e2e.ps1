@@ -122,6 +122,15 @@ foreach($g in @(
  $created=$false;$m=[Threading.Mutex]::new($false,$g[1],[ref]$created)
  try{if(!$created){throw "required isolated test gate already existed: $($g[1])"};$null=Invoke-Probe 'busy' $r $g[0]}finally{$m.Dispose()}
 }
+# An orphaned record may outlive its mutex/owner. Only create sentinel under our TEMP fixture.
+$r=Make-Root 'orphan-existing';Seed $r 'CatCursorPure' $canonical
+$j="$r/CatCursorPure/cursor-theme-recovery-v2.bin";[IO.File]::WriteAllText($j,'synthetic orphan sentinel - do not open/delete in adapter')
+$js=Stamp $j;$fs=Stamp "$r/CatCursorPure/preferences.txt"
+$null=Invoke-Probe 'busy' $r 'orphan-recovery-record'
+Same-Stamp $js (Stamp $j) 'orphan recovery sentinel';Same-Stamp $fs (Stamp "$r/CatCursorPure/preferences.txt") 'orphan blocked prefs'
+Remove-Item -LiteralPath $j
+$null=Invoke-Probe 'no-op' $r 'orphan-removed-qa-fixture-allows'
+$r=Make-Root 'orphan-race';Seed $r 'CatCursorPure' $canonical;$null=Invoke-Probe 'orphan-during-edit' $r 'orphan-after-open-blocks-commit'
 $r=Make-Root 'conflict';Seed $r 'CatCursorPure' $canonical;$null=Invoke-Probe 'conflict' $r 'stale-writer-conflict'
 $legacy="orange`r`n55`r`n0`r`npointer=0 fps=30 updates=0 chasepaw_cursor_theme=1 chasepaw_pawprints=1 future_legacy=preserve`r`n"
 $r=Make-Root 'legacy-rust';Seed $r 'CatCursorRust' $legacy;Seed $r 'CatCursor' "rabbit`r`n78`r`n1`r`nfuture_upstream=retain`r`n";$null=Invoke-Probe 'legacy-rust' $r 'legacy-rust-priority'

@@ -30,10 +30,10 @@ jobs:
           Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture|ConvertTo-Json|Set-Content "$out/os.json"
           $adapter='qa-source/prototype/slint-settings/src/config_bridge.rs'
           $adapterBlob=(git -C qa-source rev-parse HEAD:prototype/slint-settings/src/config_bridge.rs).Trim()
-          if($adapterBlob -ne 'f47a629a85fa18f44988bbf5ac4a7a3734456c39'){throw 'adapter frozen Git blob mismatch'}
+          if($adapterBlob -ne '39f320384e9b7016835fd06f83d2acc64cecc426'){throw 'adapter frozen Git blob mismatch'}
           $adapterNormalized=[IO.File]::ReadAllText((Resolve-Path $adapter)).Replace("`r`n","`n")
           $adapterSha=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($adapterNormalized))).ToLowerInvariant()
-          if($adapterSha -ne '4c14b9e9b3676cf68ea3d76eacd2b464f9054e79d6fe68af773c7d7aa74a6f98'){throw 'adapter normalized LF SHA mismatch'}
+          if($adapterSha -ne '0ade506172df68360bb0f1f952b1d11e337b09f3b43faf4a67ee485b2ec07d1b'){throw 'adapter normalized LF SHA mismatch'}
           $coreBlob=(git -C core-source rev-parse HEAD:src/config.rs).Trim();$qaBlob=(git -C qa-source rev-parse HEAD:src/config.rs).Trim()
           if($coreBlob -ne 'd0171abf9ebcdb278a5948f477bc9eeb0d50d4b8' -or $coreBlob -ne $qaBlob){throw 'release/config grammar mismatch'}
           "adapter normalized LF SHA256=$adapterSha; Git blob=$adapterBlob; production config blob=$coreBlob"|Set-Content "$out/frozen-identity.txt"
