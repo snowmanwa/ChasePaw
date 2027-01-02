@@ -25,7 +25,7 @@ Slint ScrollView 处理滚动；静态、完全不透明的 Mica 相似色调，
 动画 duration 等可复用令牌。
 
 ## 构建与依赖
-Rust 1.95.0+，Slint 1.19.1 固定，`slint-build` 仅构建时编译声明式 .slint → Rust。
+Rust 1.96.0+ (传递依赖 parlance 0.1.2 要求 1.96；Slint 本身最低 1.95)，Slint 1.19.1 固定，`slint-build` 仅构建时编译声明式 .slint → Rust。
 `cargo build --release --target x86_64-pc-windows-msvc`
 运行时仅 `std, backend-winit, renderer-software, compat-1-18`，
 固定 `winit-software`。无 WebView、Qt、Skia C++、FemtoVG、WGPU 或 interpreter。

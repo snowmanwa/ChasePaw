@@ -17,10 +17,10 @@ jobs:
         working-directory: prototype/slint-settings
     steps:
       - uses: actions/checkout@v4
-      - name: Rust 1.95+
+      - name: Rust 1.96+
         run: |
-          rustup toolchain install 1.95.0 --profile minimal
-          rustup default 1.95.0
+          rustup toolchain install 1.96.0 --profile minimal
+          rustup default 1.96.0
           rustup target add x86_64-pc-windows-msvc
           rustc -Vv
           cargo -V
