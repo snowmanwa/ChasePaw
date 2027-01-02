@@ -1,0 +1,79 @@
+name: ChasePaw v1.4.1 smooth scrolling (native build and regression, no release)
+on:
+  push:
+    branches: ['qa/v141-smooth-scroll']
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'build.rs'
+      - '.github/workflows/v141-smooth-build.yml'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native-build:
+    name: Native ${{ matrix.arch }} build and regressions
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-2025
+            target: x86_64-pc-windows-msvc
+          - arch: arm64
+            runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Native Rust build and relevant Windows regression
+        shell: pwsh
+        env:
+          ARCH: ${{ matrix.arch }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          $ErrorActionPreference='Stop'
+          New-Item -ItemType Directory -Force qa-results | Out-Null
+          git rev-parse HEAD | Out-File qa-results/source.txt
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,ProductType | ConvertTo-Json | Set-Content qa-results/os.json
+          ./tools/init-msvc.ps1 -TargetArch $env:ARCH
+          cargo build --locked --release --target $env:TARGET 2>&1 | Tee-Object qa-results/build.log
+          if($LASTEXITCODE -ne 0){throw 'Native build failed'}
+          $exe=(Resolve-Path "target/$env:TARGET/release/CatCursorRust.exe").Path
+          $vi=(Get-Item $exe).VersionInfo
+          if($vi.ProductVersion -ne '1.4.1' -or $vi.FileVersion -ne '1.4.1'){throw 'PE version mismatch'}
+          $env:CHASEPAW_TEST_THUMBNAIL_WORKER_EXE=$exe
+          $env:CHASEPAW_V13_QA_OUT=(New-Item -ItemType Directory -Force qa-results/captures).FullName
+          foreach($filter in @('cache_identity::','cache::','pet::','modern_settings::','settings_preview','startup_asset_tests')){
+            "FILTER: $filter" | Tee-Object -Append qa-results/tests.log
+            cargo test --locked --release --target $env:TARGET --bin CatCursorRust $filter -- --test-threads=1 --nocapture 2>&1 | Tee-Object -Append qa-results/tests.log
+            if($LASTEXITCODE -ne 0){throw "Test failed: $filter"}
+          }
+          Copy-Item $exe "qa-results/ChasePaw-v1.4.1-Smooth-TEST-Windows-$env:ARCH.exe"
+          Get-FileHash -Algorithm SHA256 "qa-results/ChasePaw-v1.4.1-Smooth-TEST-Windows-$env:ARCH.exe" | Format-List | Out-File qa-results/SHA256.txt
+      - name: Upload uninstrumented passing candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ChasePaw-v1.4.1-Smooth-TEST-${{ matrix.arch }}-portable
+          path: |
+            qa-results/ChasePaw-v1.4.1-Smooth-TEST-Windows-${{ matrix.arch }}.exe
+            qa-results/SHA256.txt
+            qa-results/source.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload native QA logs
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chasepaw-v141-smooth-${{ matrix.arch }}-qa
+          path: |
+            qa-results/*.log
+            qa-results/*.txt
+            qa-results/*.json
+            qa-results/captures/
+          if-no-files-found: error
+          retention-days: 7

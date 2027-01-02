@@ -1,0 +1,85 @@
+name: Mica · smooth-scroll actual HWND paired QA
+on:
+  push:
+    branches: ['qa/v141-smooth-scroll']
+  workflow_dispatch:
+    inputs:
+      baseline:
+        description: 'Exact full-candidate immediate-wheel baseline before smoothing'
+        required: true
+        default: 'aafddbdcb6d3dbd86203c75589abfc4d4da6ec2d'
+permissions: {contents: read}
+jobs:
+  matched-scroll:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-2025, arch: x64, triple: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: trial, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          path: base
+          ref: ${{ inputs.baseline || 'aafddbdcb6d3dbd86203c75589abfc4d4da6ec2d' }}
+          persist-credentials: false
+      - name: Build scratch instrumentation of both versions on this runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -Type Directory -Force evidence).FullName
+          $qa=(Resolve-Path 'trial/.github/qa/smooth-scroll').Path
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture | ConvertTo-Json | Set-Content "$out/os.json"
+          Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate | ConvertTo-Json | Set-Content "$out/display.json"
+          "runner=$env:RUNNER_NAME; session=$env:SESSIONNAME; image=$env:ImageOS; version=$env:ImageVersion; interactive=$([Environment]::UserInteractive)" | Set-Content "$out/runner.txt"
+          foreach($label in 'base','trial'){
+            Push-Location $label
+            try {
+              git rev-parse HEAD | Set-Content "$out/$label-commit.txt"
+              Get-FileHash src/app.rs,src/modern_settings.rs,src/cache.rs,src/pet.rs | Format-List | Out-File "$out/$label-source-hashes.txt"
+              & "$qa/patch-scroll-probe.ps1"
+              ./tools/init-msvc.ps1 -TargetArch ${{ matrix.arch }}
+              cargo build --locked --release --target ${{ matrix.triple }}
+              if($LASTEXITCODE){throw "build failed: $label"}
+              Get-FileHash "target/${{ matrix.triple }}/release/CatCursorRust.exe" | Format-List | Out-File "$out/$label-instrumented-sha256.txt"
+            } finally {Pop-Location}
+          }
+      - name: Matched normal-mode real settings HWND tests
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(Resolve-Path evidence).Path
+          $order=if(([int]$env:GITHUB_RUN_NUMBER%2) -eq 0){@('trial','base')}else{@('base','trial')}
+          $order | Set-Content "$out/order.txt"
+          foreach($label in $order){
+            $exe=(Resolve-Path "$label/target/${{ matrix.triple }}/release/CatCursorRust.exe").Path
+            $dir=(New-Item -Type Directory -Force "$env:RUNNER_TEMP/scroll-$label").FullName
+            $local=(New-Item -Type Directory -Force "$dir/local/CatCursorPure").FullName
+            @('black','78','1','opacity=78','pointer=1','baked=0','rate=60','autoquiet=0','sounds=0','updates=0','updates_schema=1','language=zh-Hans','chasepaw_cursor_theme=0','chasepaw_cache_on_demand=0') | Set-Content -Encoding utf8NoBOM (Join-Path $local 'preferences.txt')
+            $evidence=(New-Item -Type Directory -Force "$out/$label").FullName
+            $si=[Diagnostics.ProcessStartInfo]::new()
+            $si.FileName=$exe; $si.WorkingDirectory=$dir; $si.UseShellExecute=$false
+            $si.Environment['LOCALAPPDATA']=(Split-Path $local)
+            $si.Environment['CHASEPAW_SCROLL_QA_OUT']=$evidence
+            $p=[Diagnostics.Process]::Start($si)
+            $p.Id | Set-Content "$evidence/pid.txt"
+            try{
+              if(!$p.WaitForExit(900000)){throw "$label timed out; preserve partial evidence"}
+              if($p.ExitCode -ne 0){throw "$label failed ($($p.ExitCode)); inspect failure.txt"}
+            }finally{if(!$p.HasExited){$p.Kill($true);$p.WaitForExit()}}
+          }
+      - name: Analyze raw dispatch, layout and CPU paint evidence (not DWM-present frames)
+        if: always()
+        shell: pwsh
+        run: |
+          python trial/.github/qa/smooth-scroll/analyze-scroll.py evidence/base evidence/trial
+          if($LASTEXITCODE){throw "scroll evidence incomplete"}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: mica-native-smooth-scroll-paired-${{ matrix.arch }}
+          path: evidence/
+          if-no-files-found: error

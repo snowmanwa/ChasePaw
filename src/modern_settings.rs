@@ -132,6 +132,13 @@ pub fn decode_apply(raw:isize)->Option<Settings>{
 const MAIN:&str="CatCursorRust.ModernSettings.v4";const PANEL:&str="CatCursorRust.ModernSettings.Panel.v4";
 pub const TAB_FIRST:i32=2190;pub const TAB_LAST:i32=2193;
 const ANIM_TIMER:usize=3;
+const SCROLL_ANIM_TIMER:usize=4;
+const SCROLL_TICK_MS:u32=16;
+const SCROLL_EASE_MS:u32=120;
+const SCROLL_RETARGET_MS:u32=104;
+const SCROLL_FIRST_MS:u64=8;
+const SCROLL_MAX_LEAD:i32=48; // Bound unrendered travel to one conventional notch.
+
 const FOOTER_TOGGLES:[i32;3]=[ENHANCED_ID,QUIET_ID,SOUNDS_ID];
 pub const CARD_FIRST:i32=2100;pub const POINTER_FIRST:i32=2120;pub const SIZE_FIRST:i32=2130;pub const RATE_FIRST:i32=2140;
 pub const OPACITY_ID:i32=2150;pub const SHAPES_ID:i32=2160;pub const SOUNDS_ID:i32=2161;pub const BAKED_ID:i32=2162;pub const QUIET_ID:i32=2163;pub const STARTUP_ID:i32=2164;pub const UPDATES_ID:i32=2165;
@@ -171,6 +178,27 @@ fn wheel_scroll_step(at:i32,max:i32,remainder:i32,delta:i32)->(i32,i32){
  if target==0&&left<0||target==max&&left>0{left=0;}
  (target,left)
 }
+// The visible offset is always the real native HWND layout (integer DIP).
+// Animation only schedules bounded positions; it owns no bitmap or HWND.
+#[derive(Clone,Copy,Debug)]
+struct ScrollAnimation{from:i32,target:i32,start:std::time::Instant,duration_ms:u32}
+impl ScrollAnimation{
+ fn position(self,now:std::time::Instant)->i32{
+  let t=(now.saturating_duration_since(self.start).as_secs_f64()*1000./f64::from(self.duration_ms.max(1))).clamp(0.,1.);
+  if t>=1.{return self.target}
+  // Quadratic ease-out: a 48-DIP notch has several visible integer-DIP
+  // positions even with a 16ms timer, and does not round to the end too early.
+  let p=1.-(1.-t)*(1.-t);
+  (f64::from(self.from)+(f64::from(self.target)-f64::from(self.from))*p)
+   .round().clamp(f64::from(self.from.min(self.target)),f64::from(self.from.max(self.target)))as i32
+ }
+}
+fn system_scroll_motion()->bool{unsafe{
+ let mut enabled=0i32;
+ // SPI_GETCLIENTAREAANIMATION: respect reduced motion, fail to instant.
+ SystemParametersInfoW(0x1042,0,(&mut enabled as *mut i32).cast(),0)!=0&&enabled!=0
+}}
+
 fn scroll_intersection(a:Rect,b:Rect)->Option<Rect>{
  let r=Rect{l:a.l.max(b.l),t:a.t.max(b.t),r:a.r.min(b.r),b:a.b.min(b.b)};
  (r.w()>0&&r.h()>0).then_some(r)
@@ -467,10 +495,10 @@ unsafe fn gradient(dc:H,r:Rect,dirty:Rect,a:u32,b:u32){let strips=32;for i in 0.
 struct State{
  main:H,panel:H,owner:H,instance:H,controls:Vec<(i32,H)>,applied:Settings,draft:Settings,live:LiveDraft,theme_draft:ThemeDraft,cursor_theme_status:ThemeStatus,theme_failed:bool,reset_after_recovery:bool,pref_pending:Option<Settings>,startup_pending:Option<bool>,action_failed:bool,save_failed:bool,retry_pending:bool,startup:bool,startup_draft:bool,paused:bool,quiet:bool,hint:String,fps:Option<f64>,elapsed:f64,frame_timing:Option<(f64,f64)>,disk_stats:Option<(u8,bool,u32,u64,u32)>,cache_ui:CacheUi,cleanup_request:Option<u32>,
  dpi:u32,icon_dpi:u32,title_icons:[H;2],dark:bool,high_contrast:bool,theme_override:Option<bool>,glass:bool,glass_wanted:bool,glass_fault:bool,glass_controls:bool,glass_override:Option<bool>,pal:Palette,font:H,small:H,bold:H,large:H,panel_brush:H,images:Vec<H>,image_bits:Vec<*const u32>,image_dc:H,mask_pet:Option<Scratch>,
- tab:Tab,scrolls:[i32;4],shell:v13::Shell,page:PageLayout,page_tab:Tab,pointer_preview:PointerPreview,cursor_previews:CursorPreviews,process_memory:Option<(usize,usize)>,memory_sampled:Option<std::time::Instant>,anim_timer:bool,scroll:i32,scroll_max:i32,total:i32,panel_w:i32,view_h:i32,wheel_remainder:i32
+ tab:Tab,scrolls:[i32;4],shell:v13::Shell,page:PageLayout,page_tab:Tab,pointer_preview:PointerPreview,cursor_previews:CursorPreviews,process_memory:Option<(usize,usize)>,memory_sampled:Option<std::time::Instant>,anim_timer:bool,scroll:i32,scroll_max:i32,total:i32,panel_w:i32,view_h:i32,wheel_remainder:i32,scroll_anim:Option<ScrollAnimation>,scroll_anim_timer:bool,scroll_motion_enabled:bool
 }
 impl State{
- fn new(owner:H,instance:H,s:&Settings,paused:bool,startup:bool,hint:&str)->Self{let dark=!light_system();Self{main:null_mut(),panel:null_mut(),owner,instance,controls:vec![],applied:*s,draft:*s,live:LiveDraft::default(),theme_draft:ThemeDraft::default(),cursor_theme_status:ThemeStatus::initial(s),theme_failed:false,reset_after_recovery:false,pref_pending:None,startup_pending:None,action_failed:false,save_failed:false,retry_pending:false,startup,startup_draft:startup,paused,quiet:false,hint:hint.into(),fps:None,elapsed:0.,frame_timing:None,disk_stats:None,cache_ui:CacheUi::default(),cleanup_request:None,dpi:96,icon_dpi:0,title_icons:[null_mut();2],dark,high_contrast:false,theme_override:None,glass:false,glass_wanted:false,glass_fault:false,glass_controls:true,glass_override:None,pal:Palette::get(dark),font:null_mut(),small:null_mut(),bold:null_mut(),large:null_mut(),panel_brush:null_mut(),images:vec![],image_bits:vec![],image_dc:null_mut(),mask_pet:None,tab:Tab::Appearance,scrolls:[0;4],shell:v13::shell_layout(1020,740),page:v13::appearance_layout(772),page_tab:Tab::Appearance,pointer_preview:PointerPreview::default(),cursor_previews:CursorPreviews::default(),process_memory:None,memory_sampled:None,anim_timer:false,scroll:0,scroll_max:0,total:0,panel_w:0,view_h:600,wheel_remainder:0}}
+ fn new(owner:H,instance:H,s:&Settings,paused:bool,startup:bool,hint:&str)->Self{let dark=!light_system();Self{main:null_mut(),panel:null_mut(),owner,instance,controls:vec![],applied:*s,draft:*s,live:LiveDraft::default(),theme_draft:ThemeDraft::default(),cursor_theme_status:ThemeStatus::initial(s),theme_failed:false,reset_after_recovery:false,pref_pending:None,startup_pending:None,action_failed:false,save_failed:false,retry_pending:false,startup,startup_draft:startup,paused,quiet:false,hint:hint.into(),fps:None,elapsed:0.,frame_timing:None,disk_stats:None,cache_ui:CacheUi::default(),cleanup_request:None,dpi:96,icon_dpi:0,title_icons:[null_mut();2],dark,high_contrast:false,theme_override:None,glass:false,glass_wanted:false,glass_fault:false,glass_controls:true,glass_override:None,pal:Palette::get(dark),font:null_mut(),small:null_mut(),bold:null_mut(),large:null_mut(),panel_brush:null_mut(),images:vec![],image_bits:vec![],image_dc:null_mut(),mask_pet:None,tab:Tab::Appearance,scrolls:[0;4],shell:v13::shell_layout(1020,740),page:v13::appearance_layout(772),page_tab:Tab::Appearance,pointer_preview:PointerPreview::default(),cursor_previews:CursorPreviews::default(),process_memory:None,memory_sampled:None,anim_timer:false,scroll:0,scroll_max:0,total:0,panel_w:0,view_h:600,wheel_remainder:0,scroll_anim:None,scroll_anim_timer:false,scroll_motion_enabled:false}}
  // Load exact small/large raster sizes from the existing multi-resolution ICO.
  // These LoadImageW handles are owned, not LR_SHARED; replace only after the
  // HWND accepts the new icon, and release them when the settings window closes.
@@ -693,7 +721,13 @@ impl State{
  unsafe fn ack_preferences(&mut self,s:&Settings){if let Some(sent)=self.pref_pending.take(){let ok=preferences_equal(&sent,s);copy_preferences(&mut self.applied,s);if !ok{self.action_failed=true;}self.sync();}}
  unsafe fn update_save(&mut self,failed:bool,ack:bool){let old_ready=self.apply_ready();let old=self.save_failed;if ack{self.retry_pending=false;}self.save_failed=failed;if old!=failed||old_ready!=self.apply_ready(){let h=self.child(APPLY_ID);SetWindowTextW(h,wide(&self.label(APPLY_ID)).as_ptr());EnableWindow(h,self.apply_ready()as i32);InvalidateRect(h,null(),0);InvalidateRect(self.main,null(),0);}}
  unsafe fn ack_startup(&mut self,value:bool){if let Some(sent)=self.startup_pending.take(){self.startup=value;if sent!=value{self.action_failed=true;}self.sync();}}
- unsafe fn theme(&mut self,force:bool){let dark=self.theme_override.unwrap_or_else(||!light_system());let hc=system_high_contrast();let wanted=!hc&&self.glass_controls&&!self.glass_fault&&self.glass_override.unwrap_or_else(allow_system_glass);if !force&&dark==self.dark&&wanted==self.glass_wanted&&hc==self.high_contrast{return}self.glass_wanted=wanted;self.high_contrast=hc;
+ unsafe fn theme(&mut self,force:bool){let dark=self.theme_override.unwrap_or_else(||!light_system());let hc=system_high_contrast();
+  let motion=!hc&&system_scroll_motion();
+  if motion!=self.scroll_motion_enabled{
+   self.scroll_motion_enabled=motion;
+   if !motion{self.finish_scroll_animation();}
+  }
+  let wanted=!hc&&self.glass_controls&&!self.glass_fault&&self.glass_override.unwrap_or_else(allow_system_glass);if !force&&dark==self.dark&&wanted==self.glass_wanted&&hc==self.high_contrast{return}self.glass_wanted=wanted;self.high_contrast=hc;
   self.dark=dark;self.pal=if hc{Palette::high_contrast()}else{Palette::get(dark)};let b=CreateSolidBrush(self.pal.surface);if !b.is_null(){let old=self.panel_brush;self.panel_brush=b;if !old.is_null(){DeleteObject(old);}}
   let d=dark as i32;let p=(&d as *const i32).cast();if DwmSetWindowAttribute(self.main,20,p,4)<0{DwmSetWindowAttribute(self.main,19,p,4);}self.glass=system_backdrop(self.main,wanted);
   let dark_controls=dark&&!hc;control_theme(self.panel,dark_controls,"DarkMode_Explorer");
@@ -726,6 +760,9 @@ impl State{
   if current!=show{SetWindowPos(h,null_mut(),0,0,0,0,LAYOUT_MOVE_FLAGS|0x1|0x2|if show{0x40}else{0x80});}
  }
  unsafe fn layout(&mut self){
+  // Consume the old logical DIP target before recomputing client geometry.
+  // No animation may run against stale rectangles after resize or DPI change.
+  if let Some(target)=self.take_scroll_target(){self.scroll=target;}
   let mut r=Rect::default();if GetClientRect(self.main,&mut r)==0{return}
   let(w,h)=(self.dip(r.w()),self.dip(r.h()));if w<1||h<1{return}
   self.shell=v13::shell_layout(w,h);
@@ -753,6 +790,7 @@ impl State{
  }
  unsafe fn change_tab(&mut self,new:Tab){
   if new==self.tab{return}
+  if let Some(target)=self.take_scroll_target(){self.scroll=target.clamp(0,self.scroll_max);}
   self.wheel_remainder=0;
   // Move focus out of the old page before hiding it, including scroll-reveal
   // messages queued by earlier focus events. Drafts and pending ACKs are not reset.
@@ -792,15 +830,70 @@ impl State{
   let q=self.pr(rect(self.shell.cursor));InvalidateRect(self.main,&q,0);
   if self.tab==Tab::Pointer{if let Some((_,q))=self.page.dynamic.iter().find(|(f,_)|*f==DynamicField::PointerPreview){let q=self.panel_rect(rect(*q));InvalidateRect(self.panel,&q,0);}}
  }
- // Apply each effective wheel delta immediately. Windows merges invalid regions
- // naturally before WM_PAINT; never hold input behind a low-priority timer.
- // Fractional DIP movement still accumulates across high-resolution events.
- unsafe fn wheel(&mut self,delta:i32){
-  let (target,left)=wheel_scroll_step(self.scroll,self.scroll_max,self.wheel_remainder,delta);
-  self.wheel_remainder=left;
-  self.scroll_to(target);
+ // Wheel input is applied in this very dispatch, never delayed waiting for
+ // another message or for the timer. The timer only supplies intermediate
+ // elapsed-time positions for an already-visible motion.
+ unsafe fn wheel(&mut self,delta:i32){self.wheel_at(delta,std::time::Instant::now());}
+ unsafe fn take_scroll_target(&mut self)->Option<i32>{
+  if self.scroll_anim_timer{KillTimer(self.main,SCROLL_ANIM_TIMER);self.scroll_anim_timer=false;}
+  self.scroll_anim.take().map(|a|a.target)
  }
+ unsafe fn finish_scroll_animation(&mut self){
+  if let Some(target)=self.take_scroll_target(){self.apply_scroll_position(target);}
+ }
+ unsafe fn advance_scroll_at(&mut self,now:std::time::Instant){
+  let Some(animation)=self.scroll_anim else{return};
+  if !self.scroll_motion_enabled{self.finish_scroll_animation();return}
+  let p=animation.position(now);
+  if p==animation.target{let _=self.take_scroll_target();}
+  self.apply_scroll_position(p);
+ }
+ unsafe fn wheel_at(&mut self,delta:i32,now:std::time::Instant){
+  let old=self.scroll_anim;
+  let pending=old.map_or(self.scroll,|a|a.target);
+  let (mut target,mut left)=wheel_scroll_step(pending,self.scroll_max,self.wheel_remainder,delta);
+  if target==pending{
+   // Fractional input or additional wheel ticks into an edge must not restart
+   // or extend an existing animation deadline.
+   self.wheel_remainder=left;self.advance_scroll_at(now);return
+  }
+  let pending_direction=(pending-self.scroll).signum();
+  let reversing=pending_direction!=0&&pending_direction==delta.signum();
+  let mut from=if reversing{self.scroll}else{old.map_or(self.scroll,|a|a.position(now))};
+  // A normal whole notch always reverses the logical target without losing
+  // a delta, because outstanding travel is capped at one notch. If a device
+  // changes to smaller reverse deltas mid-flight, interrupt the unshown
+  // forward tail and apply that small reverse delta to the visible position.
+  if reversing&&(target-from).signum()==pending_direction{
+   (target,left)=wheel_scroll_step(from,self.scroll_max,self.wheel_remainder,delta);
+  }
+  self.wheel_remainder=left;
+  let small=delta.unsigned_abs()<120;
+  if !self.scroll_motion_enabled||target==from||
+     small&&(old.is_none()||reversing||from==pending){
+   let _=self.take_scroll_target();self.apply_scroll_position(target);return
+  }
+  // Continuous fast input retains the complete logical destination but never
+  // piles up many unseen notches. Catch up only the distance beyond one
+  // notch; ordinary 10–20Hz ticks still spend several time samples easing.
+  let gap=target-from;
+  if gap.abs()>SCROLL_MAX_LEAD{from=target-gap.signum()*SCROLL_MAX_LEAD;}
+  let duration_ms=if old.is_some()&&from!=pending{SCROLL_RETARGET_MS}else{SCROLL_EASE_MS};
+  self.scroll_anim=Some(ScrollAnimation{from,target,start:now.checked_sub(std::time::Duration::from_millis(SCROLL_FIRST_MS)).unwrap_or(now),duration_ms});
+  // First visible progression synchronously (6 DIP for a single 48 DIP
+  // notch), then sample actual wall time rather than counting timer ticks.
+  self.advance_scroll_at(now);
+  if self.scroll_anim.is_some()&&!self.scroll_anim_timer{
+   self.scroll_anim_timer=SetTimer(self.main,SCROLL_ANIM_TIMER,SCROLL_TICK_MS,null_mut())!=0;
+   if !self.scroll_anim_timer{self.finish_scroll_animation();}
+  }
+ }
+ // Direct navigation (including scrollbar, keyboard, and test callers)
+ // cancels easing; no stale animation may overwrite the chosen position.
  unsafe fn scroll_to(&mut self,y:i32){
+  let _=self.take_scroll_target();self.apply_scroll_position(y);
+ }
+ unsafe fn apply_scroll_position(&mut self,y:i32){
   let v=y.clamp(0,self.scroll_max);if v==self.scroll{return}
   self.scroll=v;self.scrolls[self.tab.index()]=v;
   let mut view=Rect::default();
@@ -841,7 +934,7 @@ impl State{
   // Query actual focus here, never trust a stale HWND posted by an earlier
   // keyboard event. This executes after the native dialog focus transition.
   let h=GetFocus();if h.is_null()||IsChild(self.panel,h)==0||GetWindowLongPtrW(h,-16)as u32&WS_VISIBLE==0{return}
-  self.wheel_remainder=0;
+  self.finish_scroll_animation();self.wheel_remainder=0;
   let mut r=Rect::default();let mut viewport=Rect::default();
   if GetWindowRect(h,&mut r)==0||GetClientRect(self.panel,&mut viewport)==0{return}
   let mut top=Point{x:r.l,y:r.t};let mut bottom=Point{x:r.r,y:r.b};
@@ -850,8 +943,9 @@ impl State{
   if d!=0{self.scroll_to(self.scroll.saturating_add(d))}
  }
  unsafe fn scroll_msg(&mut self,code:usize){
-  // Scrollbar operations start a new gesture in the current viewport.
-  let old=self.scroll;self.wheel_remainder=0;let mut s=ScrollInfo{size:std::mem::size_of::<ScrollInfo>()as u32,mask:0x10,min:0,max:0,page:0,pos:0,track:0};GetScrollInfo(self.panel,1,&mut s);let n=match code&0xffff{0=>old-28,1=>old+28,2=>old-(self.view_h-32).max(1),3=>old+(self.view_h-32).max(1),4|5=>s.track,6=>0,7=>self.scroll_max,_=>old};self.scroll_to(n);}
+  // Native scrollbar movement is explicit. Consume any logical wheel target
+  // for line/page commands, while thumb dragging uses the native track value.
+  let old=self.take_scroll_target().unwrap_or(self.scroll);self.wheel_remainder=0;let mut s=ScrollInfo{size:std::mem::size_of::<ScrollInfo>()as u32,mask:0x10,min:0,max:0,page:0,pos:0,track:0};GetScrollInfo(self.panel,1,&mut s);let n=match code&0xffff{0=>old-28,1=>old+28,2=>old-(self.view_h-32).max(1),3=>old+(self.view_h-32).max(1),4|5=>s.track,6=>0,7=>self.scroll_max,_=>old};self.scroll_to(n);}
  unsafe fn button(&mut self,id:i32,notify:u16){let source=self.child(id);if !source.is_null()&&GetWindowLongPtrW(source,-16)as u32&WS_VISIBLE==0{return}if id==LANGUAGE_ID&&notify==1{self.draft.english=SendMessageW(self.child(id),0x147,0,0)==1;self.sync();return}if notify!=0{return}
   if let Some(tab)=id.checked_sub(TAB_FIRST).and_then(|n|usize::try_from(n).ok()).and_then(Tab::from_index){self.change_tab(tab);return}
   // A message for a hidden page is not a user interaction; do not send a live
@@ -1112,7 +1206,7 @@ unsafe fn common(w:H,m:u32,a:usize,b:isize,main:bool)->Option<isize>{
  }
  if m==WM_PAINT{paint_proc(w,main);return Some(0)}
  let cell=state_of(w)?;
- if m==REVEAL_FOCUS{if !main{if let Ok(mut st)=cell.try_borrow_mut(){st.reveal_focused_child();}}return Some(0)}
+ if m==REVEAL_FOCUS{if let Ok(mut st)=cell.try_borrow_mut(){st.finish_scroll_animation();if !main{st.reveal_focused_child();}}return Some(0)}
  if main&&m==GLASS_FALLBACK{if let Ok(mut st)=cell.try_borrow_mut(){st.glass_fault=true;st.theme(true);}return Some(0)}
  // PrintWindow/WM_PRINT uses the very same real native client-paint handlers.
  if m==0x318&&a!=0{if let Ok(st)=cell.try_borrow(){let mut r=Rect::default();GetClientRect(w,&mut r);if main{st.main_paint(a as H,r,r,false)}else{st.panel_paint(a as H,r,r,false)}}return Some(0)}
@@ -1136,14 +1230,15 @@ unsafe fn common(w:H,m:u32,a:usize,b:isize,main:bool)->Option<isize>{
  }}
  if matches!(m,0x132|0x133|0x134|0x135|0x136|0x137|0x138){if let Ok(st)=cell.try_borrow(){SetBkMode(a as H,1);SetTextColor(a as H,st.pal.text);SetBkColor(a as H,st.pal.surface);if !st.panel_brush.is_null(){return Some(st.panel_brush as isize)}}}
  if m==0x10&&main{DestroyWindow(w);return Some(0)}
- if m==2&&main{KillTimer(w,ANIM_TIMER);KillTimer(w,2);if let Ok(st)=cell.try_borrow(){st.cursor_previews.clear();let _=st.post(12,w as isize);}return Some(0)}
+ if m==2&&main{KillTimer(w,SCROLL_ANIM_TIMER);KillTimer(w,ANIM_TIMER);KillTimer(w,2);if let Ok(st)=cell.try_borrow(){st.cursor_previews.clear();let _=st.post(12,w as isize);}return Some(0)}
  if m==WM_COMMAND{let id=(a&0xffff)as i32;if main&&id==2{DestroyWindow(w);return Some(0)}if let Ok(mut st)=cell.try_borrow_mut(){st.button(id,((a>>16)&0xffff)as u16);}return Some(0)}
  if m==WM_HSCROLL{if let Ok(mut st)=cell.try_borrow_mut(){if st.tab==Tab::Appearance&&b as H==st.child(OPACITY_ID){let v=SendMessageW(st.child(OPACITY_ID),0x400,0,0).clamp(10,100);st.live_change(3,v);}}return Some(0)}
  if m==WM_VSCROLL&&!main{if let Ok(mut st)=cell.try_borrow_mut(){st.scroll_msg(a);}return Some(0)}
  if m==WM_MOUSEWHEEL{if let Ok(mut st)=cell.try_borrow_mut(){st.wheel(((a>>16)&0xffff)as u16 as i16 as i32);}return Some(0)}
- if m==WM_SIZE&&main{if let Ok(mut st)=cell.try_borrow_mut(){if !st.panel.is_null(){if a!=1{st.layout();}st.sync_preview_view();}}return Some(0)}
+ if main&&m==0x113&&a==SCROLL_ANIM_TIMER{if let Ok(mut st)=cell.try_borrow_mut(){st.advance_scroll_at(std::time::Instant::now());}return Some(0)}
+ if m==WM_SIZE&&main{if let Ok(mut st)=cell.try_borrow_mut(){if !st.panel.is_null(){if a!=1{st.layout();}else{st.finish_scroll_animation();}st.sync_preview_view();}}return Some(0)}
  if m==0x02e0&&main&&b!=0{if let Ok(mut st)=cell.try_borrow_mut(){let proposed=&*(b as *const Rect);st.dpi=((a&0xffff)as u32).clamp(72,768);st.sync_title_icons();SetWindowPos(w,null_mut(),proposed.l,proposed.t,proposed.w(),proposed.h(),LAYOUT_MOVE_FLAGS);st.fonts();st.layout();st.sync_preview_view();}return Some(0)}
- if main&&m==0x18{if let Ok(mut st)=cell.try_borrow_mut(){if a==0{st.wheel_remainder=0;st.cursor_previews.clear();if st.anim_timer{KillTimer(w,ANIM_TIMER);st.anim_timer=false;}}else{st.sync_preview_view();}}return None}
+ if main&&m==0x18{if let Ok(mut st)=cell.try_borrow_mut(){if a==0{st.finish_scroll_animation();st.wheel_remainder=0;st.cursor_previews.clear();if st.anim_timer{KillTimer(w,ANIM_TIMER);st.anim_timer=false;}}else{st.sync_preview_view();}}return None}
  if main&&m==0x113&&a==ANIM_TIMER{if let Ok(mut st)=cell.try_borrow_mut(){if st.tab==Tab::Pointer&&IsWindowVisible(st.main)!=0&&IsIconic(st.main)==0{if st.cursor_previews.tick(){st.redraw_cursor_preview();}}else{st.sync_preview_view();}}return Some(0)}
  if main&&(m==0x1a||m==0x31a||m==0x15||m==0x31e||m==0x113&&a==2){if let Ok(mut st)=cell.try_borrow_mut(){st.theme(matches!(m,0x1a|0x31a|0x15|0x31e));}return Some(0)}
  None
@@ -1168,7 +1263,7 @@ impl ModernWindow{
  fn is_open(&self)->bool{!self.hwnd.0.is_null()&&unsafe{IsWindow(self.hwnd.0)!=0&&GetWindowLongPtrW(self.hwnd.0,GWLP_USERDATA)==(&*self.state as *const RefCell<State>)as isize}}
  fn focus(&self){if self.is_open(){unsafe{ShowWindow(self.hwnd.0,1);SetForegroundWindow(self.hwnd.0);let mut s=self.state.borrow_mut();s.sync_preview_view();s.repaint();}}}
  fn preprocess(&self,m:&mut MSG)->bool{self.is_open()&&unsafe{IsDialogMessageW(self.hwnd.0,m)!=0}}
- fn close(&mut self){if self.is_open(){unsafe{DestroyWindow(self.hwnd.0);}}self.state.borrow().cursor_previews.clear();self.hwnd=HWND(null_mut());}
+ fn close(&mut self){if self.is_open(){unsafe{DestroyWindow(self.hwnd.0);}}{let mut s=self.state.borrow_mut();let _=s.take_scroll_target();s.cursor_previews.clear();}self.hwnd=HWND(null_mut());}
  fn refresh(&mut self,s:&Settings,paused:bool,startup:bool,hint:&str){if self.is_open(){unsafe{self.state.borrow_mut().refresh(s,paused,startup,hint);}}}
  fn ack_live(&mut self,serial:u32,w:usize,s:&Settings,success:bool){if self.is_open(){unsafe{self.state.borrow_mut().ack_live(serial,w,s,success);}}}
  fn ack_preferences(&mut self,s:&Settings){if self.is_open(){unsafe{self.state.borrow_mut().ack_preferences(s);}}}
@@ -1337,6 +1432,19 @@ impl SettingsWindow{
     }
    }
   }
+ }
+ #[test]fn wheel_ease_elapsed_monotone(){
+  let start=std::time::Instant::now();
+  let a=ScrollAnimation{from:0,target:48,start,duration_ms:SCROLL_EASE_MS};
+  let b=ScrollAnimation{from:48,target:0,..a};
+  let mut values=Vec::new();for ms in [0u64,8,24,40,56,72,88,104,120,500]{
+   let t=start+std::time::Duration::from_millis(ms);
+   let v=a.position(t);assert!((v+b.position(t)-48).abs()<=1);values.push(v);
+  }
+  assert_eq!(values[0],0);assert!(values[1]>0&&values[1]<48);
+  assert_eq!(*values.last().unwrap(),48);
+  assert!(values.windows(2).all(|w|w[0]<=w[1]));
+  assert!(values.windows(2).filter(|w|w[0]!=w[1]).count()>=5);
  }
  #[test]fn wheel_fraction_and_edges(){
   let mut state=(50,0);
@@ -1628,10 +1736,10 @@ impl SettingsWindow{
    click(&win,TAB_FIRST+1);verify_page(&win,Tab::Pointer);
    let old;{let Inner::Modern(w)=&win.inner else{unreachable!()};let mut s=w.state.borrow_mut();let max=s.scroll_max;assert!(max>0);s.scroll_to(max/2);old=s.scroll;assert!(old>0);}
    click(&win,TAB_FIRST+3);click(&win,TAB_FIRST+1);verify_page(&win,Tab::Pointer);assert_eq!(page_state(&win).scroll,old);
-   // Same native WndProc as production: every effective wheel increment
-   // updates HWND geometry before the next input; fractions are preserved.
-   // No timer or delayed scroll may bleed across a tab/scrollbar/DPI change.
-   {let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();st.scroll_to(0);st.wheel_remainder=0;assert!(st.scroll_max>=50);}
+   // Keep the existing exact fractional/disabled-motion checks on the real
+   // native WndProc. Force the window-local reduced-motion path, not the OS.
+   let old_motion;{let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();
+    old_motion=st.scroll_motion_enabled;st.scroll_motion_enabled=false;st.scroll_to(0);st.wheel_remainder=0;assert!(st.scroll_max>=50);}
    let panel=page_state(&win).panel;
    let wheel_word=((-1i16)as u16 as usize)<<16;
    for _ in 0..2{SendMessageW(panel,WM_MOUSEWHEEL,wheel_word,0);}
@@ -1662,6 +1770,53 @@ impl SettingsWindow{
    assert_eq!(page_state(&win).scroll,48);
    SendMessageW(panel,WM_VSCROLL,6,0);
    println!("NATIVE_WHEEL_IMMEDIATE_REMAINDER_TAB_BOUNDARY_GEOMETRY_OK");
+   // Force local animation for a deterministic native HWND exercise (hosted
+   // machines can disable OS animations). The actual timer WndProc advances
+   // this same elapsed-time planner; use exact timestamps to remove scheduler
+   // jitter and check native control placement at every intermediate offset.
+   {let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();st.scroll_motion_enabled=true;}
+   let notch=((-120i16)as u16 as usize)<<16;
+   SendMessageW(panel,WM_MOUSEWHEEL,notch,0);
+   let first=page_state(&win).scroll;
+   let initial=page_state(&win).scroll_anim.expect("one notch starts local interpolation");
+   assert_eq!(initial.target,48);assert!(first>0&&first<36,"first wheel step must be visible but smaller than a notch");
+   let mut positions=vec![first];
+   for ms in [24u64,40,56,72,88,104,120]{
+    let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();
+    st.advance_scroll_at(initial.start+std::time::Duration::from_millis(ms));positions.push(st.scroll);
+    for &(id,q)in &st.page.controls{if q.is_empty(){continue}
+     assert_eq!(child_client_rect(st.panel,st.child(id)),Some(st.panel_rect(rect(q))),"animated scroll geometry for {id}");
+    }
+   }
+   assert!(positions.windows(2).all(|w|w[0]<=w[1]));
+   assert!(positions.windows(2).filter(|w|w[0]!=w[1]).count()>=3,"not enough native intermediate positions: {positions:?}");
+   assert_eq!(page_state(&win).scroll,48);assert!(page_state(&win).scroll_anim.is_none());assert!(!page_state(&win).scroll_anim_timer);
+   // 20Hz conventional notches preserve exact accumulated target, and the
+   // first reverse notch reverses the visible direction without a tail queue.
+   {let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();
+    st.scroll_to(0);let t=std::time::Instant::now();let mut expected=0;
+    for i in 0..4{
+     expected=(expected+48).min(st.scroll_max);st.wheel_at(-120,t+std::time::Duration::from_millis(i*50));
+     assert_eq!(st.scroll_anim.map_or(st.scroll,|a|a.target),expected);
+     assert!(expected-st.scroll<=SCROLL_MAX_LEAD);
+    }
+    let before=st.scroll;let reverse_target=(expected-48).max(0);
+    st.wheel_at(120,t+std::time::Duration::from_millis(200));
+    assert!(st.scroll<=before,"reverse wheel cannot keep moving forward");
+    if let Some(a)=st.scroll_anim{assert_eq!(a.target,reverse_target);st.advance_scroll_at(a.start+std::time::Duration::from_millis(u64::from(a.duration_ms)));}
+    assert_eq!(st.scroll,reverse_target);assert!(!st.scroll_anim_timer);
+   }
+   // Tab navigation consumes the pending DIP destination into the old tab,
+   // never allowing a later timer to move a different page.
+   {let Inner::Modern(w)=&win.inner else{unreachable!()};w.state.borrow_mut().scroll_to(0);}
+   SendMessageW(panel,WM_MOUSEWHEEL,notch,0);
+   click(&win,TAB_FIRST+3);click(&win,TAB_FIRST+1);
+   assert_eq!(page_state(&win).scroll,48);assert!(page_state(&win).scroll_anim.is_none());
+   SendMessageW(win.hwnd().0,0x113,SCROLL_ANIM_TIMER,0);
+   assert_eq!(page_state(&win).scroll,48);
+   SendMessageW(panel,WM_VSCROLL,6,0);
+   {let Inner::Modern(w)=&win.inner else{unreachable!()};let mut st=w.state.borrow_mut();st.scroll_motion_enabled=old_motion;}
+   println!("NATIVE_WHEEL_SMOOTH_ELAPSED_REVERSE_GEOMETRY_OK {positions:?}");
    // Synthetic WM_DPICHANGED on real HWNDs; this is not multi-monitor
    // physical verification. Assert page visibility and scrollbar limits.
    for dpi in [96u32,120,144,168,192]{
