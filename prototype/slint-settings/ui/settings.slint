@@ -118,7 +118,7 @@ component SwitchRow inherits FocusScope {
         }
         Rectangle {
             width: root.compact ? 30px : 38px; height: root.compact ? 17px : 22px;
-            x: parent.width - self.width - (root.compact ? 4px : 11px); y: (parent.height-self.height)/2;
+            x: parent.width - self.width - (root.compact ? 4px : 11px); y: (parent.height - self.height)/2;
             border-radius: 12px;
             background: !root.usable ? Tokens.border : root.checked ? Tokens.accent : Tokens.secondary-text;
             animate background { duration: Tokens.hover-duration; }
@@ -216,7 +216,9 @@ export component SettingsWindow inherits Window {
     in-out property <image> cursor-preview-image;
     in-out property <int> cursor-raster-px: 0;
     in-out property <int> cursor-frame: 0;
-    in-out property <int> cursor-render-count: 0;
+    in-out property <int> cursor-render-count: 0; // selected frame presentation changes
+    in-out property <int> cursor-raster-count: 0; // actual preview vector generations
+    in-out property <int> cursor-cached-frames: 0;
     in-out property <int> cursor-grid-render-count: 0;
     in-out property <int> cursor-hot-x: 0;
     in-out property <int> cursor-hot-y: 0;
@@ -227,7 +229,7 @@ export component SettingsWindow inherits Window {
     in-out property <int> applied-mask: 0;
     private property <bool> applied-sounds: true;
     out property <bool> draft-dirty: root.draft-mask != root.applied-mask;
-    out property <bool> tight-available: root.pet-index == 0 || root.pet-index == 1 || root.pet-index >= 12;
+    out property <bool> tight-available: root.pet-index == 0 || root.pet-index == 1 || (root.pet-index >= 12 && root.pet-index <= 14);
     out property <bool> theme-suspended: root.theme-enabled && (root.pointer-mode != 1 || root.preview-paused);
     out property <string> theme-status: !root.theme-enabled ? "主题关闭 · 预览不会替换系统指针" : root.theme-suspended ? "模拟暂挂 · 仅正常运行且为「系统指针」时生效" : "模拟启用 · 17 款整套主题（系统未改动）";
     private property <length> pointer-panel-end: 150px + Math.ceil(17.0/root.pointer-cols)*88px + 98px;
@@ -338,7 +340,7 @@ export component SettingsWindow inherits Window {
         Text { x: 48px; y: 15px; height: 24px; text: "ChasePaw"; color: Tokens.strong-text; font-size: 17px; font-weight: 700; }
         Caption { x: 48px; y: 39px; width: 120px; height: 16px; text: "设置 · 原型 2"; font-size: 11px; }
         Rectangle {
-            x: (parent.width-self.width)/2; y: 13px; height: 46px; width: min(560px,parent.width - 350px);
+            x: (parent.width - self.width)/2; y: 13px; height: 46px; width: min(560px,parent.width - 350px);
             background: Tokens.base-soft; border-radius: Tokens.radius-card;
             for name[i] in root.tabs : NavTab {
                 x: i * parent.width / 4 + 4px; y: 4px; width: parent.width / 4 - 8px; height: 38px;
@@ -379,11 +381,11 @@ export component SettingsWindow inherits Window {
         Text { x: 14px; y: stage.y+stage.height+13px; width: parent.width - 28px; height: 26px; text: root.page==1 ? root.cursor-names[root.pointer-role] : root.pets[root.pet-index].name; font-size: 18px; font-weight: 600; color: Tokens.strong-text; horizontal-alignment: center; }
         Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width - 28px; height: 20px; text: root.page==1 ? "\{root.cursor-size} DIP · \{root.cursor-raster-px}px" : (root.pet-size==55 ? "小" : root.pet-size==78 ? "中" : "大")+" · 透明度 \{Math.round(root.pet-opacity)}%"; horizontal-alignment: center; }
         if root.page != 2 : Rectangle { x: 16px; y: stage.y+stage.height+68px; width: parent.width - 32px; height: 1px; background: Tokens.border; }
-        if root.page == 2 : Action { x: 12px; y: stage.y+stage.height+65px; width: (parent.width-30px)/2; height: 30px;
+        if root.page == 2 : Action { x: 12px; y: stage.y+stage.height+65px; width: (parent.width - 30px)/2; height: 30px;
             label: "试听（演示）"; allowed: root.sounds && root.applied-sounds && !root.preview-paused;
             invoked => { root.status-line = "试听仅示意 · 未播放实际音效"; }
         }
-        if root.page == 2 : Action { x: (parent.width+6px)/2; y: stage.y+stage.height+65px; width: (parent.width-30px)/2; height: 30px;
+        if root.page == 2 : Action { x: (parent.width+6px)/2; y: stage.y+stage.height+65px; width: (parent.width - 30px)/2; height: 30px;
             label: root.preview-paused ? "继续预览" : "暂停预览"; invoked => { root.preview-paused = !root.preview-paused; root.status-line = root.preview-paused ? "模拟暂停" : "模拟继续"; }
         }
         Caption { x: 16px; y: stage.y+stage.height+(root.page==2 ? 99px : 80px); width: parent.width - 32px; height: root.page==2 ? 21px : 38px; text: root.status-line; horizontal-alignment: center; }
@@ -497,7 +499,7 @@ export component SettingsWindow inherits Window {
         Caption { x: 324px; y: 30px; height: 18px; width: parent.width - 636px; text: root.draft-dirty ? "演示草稿待应用" : "本地预览 · 不写配置"; font-size: 11px; }
         Action { x: parent.width - 298px; y: 10px; width: 70px; height: 38px; label: "关于"; invoked => { root.show-about = true; } }
         Action { x: parent.width - 220px; y: 10px; width: 106px; height: 38px; label: "恢复默认"; invoked => { root.reset-preview(); } }
-        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; invoked => { root.apply-preview(); } }
+        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; allowed: root.draft-dirty; invoked => { root.apply-preview(); } }
     }
     if root.show-about : Rectangle {
         x: 0px; y: 0px; width: parent.width; height: parent.height; background: #00000080;

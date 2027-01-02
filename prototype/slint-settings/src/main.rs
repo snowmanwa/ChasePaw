@@ -27,12 +27,14 @@ struct CursorArtState {
     grid_px:i32,
     preview:Option<(usize,i32,usize)>,
     epoch:Option<Instant>,
+    frames:[Option<slint::Image>;8], // only current role/physical size, lazily filled
 }
 impl CursorArtState{
     fn refresh(&mut self,ui:&SettingsWindow){
         if ui.get_page()!=1{
             if self.grid_px!=0 || self.preview.is_some(){
-                self.grid_px=0;self.preview=None;self.epoch=None;
+                self.grid_px=0;self.preview=None;self.epoch=None;self.frames=Default::default();
+                ui.set_cursor_cached_frames(0);
                 ui.set_cursor_grid_images(slint::ModelRc::default());
                 ui.set_cursor_preview_image(slint::Image::default());
                 ui.set_cursor_frame(0);ui.set_cursor_raster_px(0);
@@ -49,7 +51,7 @@ impl CursorArtState{
         let role=(ui.get_pointer_role().clamp(0,16)) as usize;
         let n=raster_size(ui.get_cursor_size(),s);
         let changed=self.preview.is_none_or(|(r,p,_)|r!=role || p!=n);
-        if changed { self.epoch=None; }
+        if changed { self.epoch=None; self.frames=Default::default(); ui.set_cursor_cached_frames(0); }
         let animate=matches!(role,2|3)&&!ui.get_reduce_motion()&&!ui.get_preview_paused();
         let frame=if animate{
             // Original ANI: 8/60 seconds per frame. Monotonic elapsed time,
@@ -59,7 +61,12 @@ impl CursorArtState{
         }else{self.epoch=None;0};
         if self.preview!=Some((role,n,frame)){
             let (hx,hy)=cursor_theme_art::hotspot(role,n);
-            ui.set_cursor_preview_image(art_image(role,n,frame));
+            if self.frames[frame].is_none() {
+                self.frames[frame]=Some(art_image(role,n,frame));
+                ui.set_cursor_raster_count(ui.get_cursor_raster_count()+1);
+                ui.set_cursor_cached_frames(self.frames.iter().filter(|p|p.is_some()).count()as i32);
+            }
+            ui.set_cursor_preview_image(self.frames[frame].as_ref().unwrap().clone());
             ui.set_cursor_frame(frame as i32);
             ui.set_cursor_raster_px(n);
             ui.set_cursor_hot_x(hx as i32);ui.set_cursor_hot_y(hy as i32);
@@ -445,11 +452,17 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 ui.window().dispatch_event(WindowEvent::KeyReleased{text:slint::platform::Key::Return.into()});
                 expect(&mut q,"compact keyboard Enter activates size option",ui.get_pet_size()==55);
                 snap(&mut q,&ui,&d,"09-compact-keyboard-focus");
+                let prev=ui.get_status_line();
+                click(&ui,w-45.,h-29.);
+                expect(&mut q,"clean live appearance changes do not enable preference Apply",!ui.get_draft_dirty()&&ui.get_status_line()==prev);
+                click(&ui,68.,h-29.);
+                expect(&mut q,"footer draft changes enable Apply",ui.get_draft_dirty()&&ui.get_enhanced());
                 click(&ui,w-45.,h-29.);
                 q.step+=1;
             }
             28 if t>=10300=>{
-                expect(&mut q,"compact footer Apply remains reachable",ui.get_status_line().as_str().contains("已应用"));
+                expect(&mut q,"compact footer Apply remains reachable",ui.get_status_line().as_str().contains("已应用")&&!ui.get_draft_dirty());
+                click(&ui,68.,h-29.);click(&ui,w-45.,h-29.);
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.stream_samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("continuous-reverse-offset.csv"),csv);
                 q.step+=1;

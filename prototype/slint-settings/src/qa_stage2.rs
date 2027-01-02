@@ -9,7 +9,8 @@ pub struct Stage2 {
     anim_started:Option<Instant>,
     baseline_count:i32,
     frames:u16,
-    frame_samples:Vec<(f64,i32,i32)>,
+    frame_samples:Vec<(f64,i32,i32,i32)>,
+    warm_raster_count:Option<i32>,
     wheel_started:Option<Instant>,
     wheel_samples:Vec<(f64,f32)>,
     base_applied:i32,
@@ -69,21 +70,23 @@ impl Stage2{
     fn delay(&mut self,ms:u64){self.next=Some(Instant::now()+Duration::from_millis(ms));}
     fn advance(&mut self,ms:u64){self.step+=1;self.delay(ms);}
     fn start_anim(&mut self,ui:&SettingsWindow){
-        self.anim_started=Some(Instant::now());self.frames=0;self.frame_samples.clear();
+        self.anim_started=Some(Instant::now());self.frames=0;self.frame_samples.clear();self.warm_raster_count=None;
         self.baseline_count=ui.get_cursor_render_count();
     }
     fn anim_tick(&mut self,ui:&SettingsWindow,q:&mut Qa,dir:&Path,r:usize)->bool{
         let t=self.anim_started.unwrap().elapsed().as_secs_f64()*1000.;
         let f=ui.get_cursor_frame();
         if self.frame_samples.last().is_none_or(|row|row.1!=f){
-            self.frame_samples.push((t,f,ui.get_cursor_render_count()));
+            self.frame_samples.push((t,f,ui.get_cursor_render_count(),ui.get_cursor_raster_count()));
             self.frames|=1u16<<(f.clamp(0,7)as u32);
             expect(q,format!("role {r} rendered vector frame {f} exact at current DPI"),valid_preview(ui));
         }
-        if t<1370.{return false;}
+        if t>=1280. && self.warm_raster_count.is_none(){self.warm_raster_count=Some(ui.get_cursor_raster_count());}
+        if t<2350.{return false;}
+        expect(q,format!("role {r} uses bounded selected cache; second cycle reuses pixels"),ui.get_cursor_cached_frames()<=8 && self.warm_raster_count==Some(ui.get_cursor_raster_count()) && if ui.get_reduce_motion(){ui.get_cursor_cached_frames()==1}else{ui.get_cursor_cached_frames()==8});
         expect(q,format!("role {r} {} animation frame policy",if ui.get_reduce_motion(){"reduced"}else{"enabled"}),
             if ui.get_reduce_motion(){self.frames==1&&ui.get_cursor_render_count()==self.baseline_count}else{self.frames==255&&ui.get_cursor_render_count()>self.baseline_count+6});
-        let csv=String::from("elapsed_ms,frame,render_count\n")+&self.frame_samples.iter().map(|(t,f,c)|format!("{t:.3},{f},{c}\n")).collect::<String>();
+        let csv=String::from("elapsed_ms,frame,presentation_count,raster_count\n")+&self.frame_samples.iter().map(|(t,f,c,r)|format!("{t:.3},{f},{c},{r}\n")).collect::<String>();
         let _=fs::write(dir.join(format!("stage2-role-{r}-animation.csv")),csv);
         self.notes.push(format!("role {r}: {} distinct actual selected-vector frames; {} frame updates",self.frames.count_ones(),ui.get_cursor_render_count()-self.baseline_count));
         true
@@ -193,7 +196,7 @@ impl Stage2{
                 self.baseline_count=ui.get_cursor_render_count();nav(ui,0);self.advance(220);
             }
             23=>{
-                expect(q,"leaving pointer page releases vector properties",ui.get_page()==0&&ui.get_cursor_grid_images().row_count()==0&&ui.get_cursor_raster_px()==0&&ui.get_cursor_render_count()==self.baseline_count);
+                expect(q,"leaving pointer page releases vector properties",ui.get_page()==0&&ui.get_cursor_grid_images().row_count()==0&&ui.get_cursor_raster_px()==0&&ui.get_cursor_cached_frames()==0&&ui.get_cursor_render_count()==self.baseline_count);
                 visual_theme(ui,false);self.advance(100);
             }
             24=>{expect(q,"appearance light change retained across pages",!ui.get_dark_mode());nav(ui,1);self.advance(100);}
@@ -324,7 +327,7 @@ impl Stage2{
                 nav(ui,0);self.advance(350);
             }
             61=>{
-                expect(q,"pointer images released and no raster activity after exit",ui.get_cursor_grid_images().row_count()==0&&ui.get_cursor_raster_px()==0&&ui.get_cursor_render_count()==self.baseline_count);
+                expect(q,"pointer images released and no raster activity after exit",ui.get_cursor_grid_images().row_count()==0&&ui.get_cursor_raster_px()==0&&ui.get_cursor_cached_frames()==0&&ui.get_cursor_render_count()==self.baseline_count);
                 q.notes.append(&mut self.notes);return true;
             }
             _=>return true,
