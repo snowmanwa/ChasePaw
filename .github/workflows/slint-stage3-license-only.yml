@@ -1,0 +1,132 @@
+name: Slint Stage 3 license-only exact tested EXE repackage
+on:
+  push:
+    branches: ['qa/slint-stage3-license-only']
+permissions:
+  contents: read
+  actions: read
+env:
+  TESTED_SOURCE: '7bdd69669d16f037a25a02ea71b4ba805572cf56'
+  TESTED_RUN: '53322904813'
+  TESTED_ARTIFACT: 'ChasePaw-Slint-Stage3-Settings-Win-x64'
+  EXE_SHA256: '81a9a66e7c6123b315add369aadb139d3e7b3640fb0541c314871386088a9675'
+  LOCK_SHA256: 'd4303d57e8a5b960ab0f85724dddc821f4e4891ab498b9ff2be3fb4321eee4f6'
+  TESTED_LOCK_RAW_SHA256: '1ea64d8c3443b6f4a0332fa9362854962ae362dee1596a978c6237ecd4b7f718'
+jobs:
+  repackage:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - name: Verify actual tested job scopes before reusing EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY_ID -ne '1516715242' -or $env:GITHUB_REPOSITORY -ne 'snowmanwa/ChasePaw'){throw 'wrong repository'}
+          if($env:TESTED_SOURCE -notmatch '^[0-9a-f]{40}$' -or $env:TESTED_RUN -notmatch '^\d+$' -or $env:EXE_SHA256 -notmatch '^[0-9a-f]{64}$' -or $env:TESTED_ARTIFACT.StartsWith('__')){throw 'unfilled audited manifest placeholders'}
+          $run=(gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:TESTED_RUN"|ConvertFrom-Json)
+          if($LASTEXITCODE -or $run.head_sha -ne $env:TESTED_SOURCE -or $run.status -ne 'completed'){throw 'not exact completed tested source'}
+          $jobs=(gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:TESTED_RUN/jobs?per_page=20"|ConvertFrom-Json)
+          if($LASTEXITCODE){throw 'native jobs query failed'}
+          $job=@($jobs.jobs|Where-Object {$_.name -eq 'native-win-x64'})
+          if($job.Count -ne 1){throw 'expected single native job'}
+          foreach($name in @('Build isolated AOT native executable','Native process and scene probes','Actual native premultiplied pixel composition','Actual HQ cancellation, minimization and close lifecycle')){
+            $step=@($job.steps|Where-Object {$_.name -eq $name})
+            if($step.Count -ne 1 -or $step[0].conclusion -ne 'success'){throw "No tested product approval: $name"}
+          }
+          $bad=@($job.steps|Where-Object {$_.conclusion -eq 'failure' -and $_.name -ne 'Package prototype and license notices'})
+          if($bad.Count){throw 'Failure other than original license package step; do not reuse product'}
+          Write-Host "TESTED_PRODUCT_STEPS_PASS $env:TESTED_RUN"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: licenseqa, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '${{ env.TESTED_SOURCE }}', path: product, persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ env.TESTED_RUN }}
+          name: ${{ env.TESTED_ARTIFACT }}
+          path: tested
+      - name: Validate exact AOT tested EXE and frozen lock
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git -C product rev-parse HEAD).Trim() -ne $env:TESTED_SOURCE){throw 'Wrong product checkout'}
+          $exe='tested/ChasePaw-Slint-Stage3-Settings-x64.exe'
+          if((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:EXE_SHA256){throw 'EXE digest differs from tested one'}
+          function CanonicalLockSha([string]$path){
+            $b=[IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            $t=[Text.UTF8Encoding]::new($false,$true).GetString($b).Replace("`r`n","`n")
+            if($t.Contains("`r")){throw 'Unexpected isolated CR in Cargo.lock'}
+            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($t))).ToLowerInvariant()
+          }
+          if((Get-FileHash tested/Cargo.lock -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:TESTED_LOCK_RAW_SHA256){throw 'Tested artifact raw lock differs'}
+          foreach($l in @('tested/Cargo.lock','product/prototype/slint-settings/Cargo.lock')){
+            if((CanonicalLockSha $l) -ne $env:LOCK_SHA256){throw 'Frozen canonical lock differs'}
+          }
+          $b=[IO.File]::ReadAllBytes((Resolve-Path $exe).Path);$off=[BitConverter]::ToInt32($b,0x3c)
+          if([Text.Encoding]::ASCII.GetString($b,0,2) -ne 'MZ' -or [Text.Encoding]::ASCII.GetString($b,$off,2) -ne 'PE' -or [BitConverter]::ToUInt16($b,$off+4) -ne 0x8664){throw 'Wrong native PE'}
+          if((Get-AuthenticodeSignature $exe).Status -ne 'NotSigned'){throw 'Unexpected signature state'}
+          New-Item -ItemType Directory -Path package | Out-Null
+          Copy-Item $exe package/
+          Copy-Item product/prototype/slint-settings/README.md,product/prototype/slint-settings/NOTICE package/
+      - name: Collect exact actual runtime licenses without rebuilding EXE
+        shell: pwsh
+        working-directory: product/prototype/slint-settings
+        run: |
+          $ErrorActionPreference='Stop'
+          rustup toolchain install 1.96.0 --profile minimal
+          if($LASTEXITCODE){throw 'Rust install'}
+          rustup default 1.96.0
+          rustup target add x86_64-pc-windows-msvc
+          cargo fetch --locked --target x86_64-pc-windows-msvc
+          if($LASTEXITCODE){throw 'Locked dependency fetch'}
+          cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -Encoding utf8 cargo-metadata-license-only.json
+          if($LASTEXITCODE){throw 'Locked metadata'}
+          $qa=(Resolve-Path ../../../licenseqa/prototype/slint-settings/qa).Path
+          & "$qa/collect-licenses.ps1" -MetadataFile cargo-metadata-license-only.json -RepositoryRoot ../.. -OutputDirectory ../../../package/LICENSES -Target x86_64-pc-windows-msvc -VerifiedSourcesDirectory "$qa/verified-license-sources"
+          function CanonicalLockSha([string]$path){
+            $b=[IO.File]::ReadAllBytes((Resolve-Path $path).Path)
+            $t=[Text.UTF8Encoding]::new($false,$true).GetString($b).Replace("`r`n","`n")
+            if($t.Contains("`r")){throw 'Unexpected isolated CR in Cargo.lock'}
+            return [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($t))).ToLowerInvariant()
+          }
+          if((CanonicalLockSha Cargo.lock) -ne $env:LOCK_SHA256){throw 'Lock changed during license-only packaging'}
+      - name: Seal ZIP and verify exact contents
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe='ChasePaw-Slint-Stage3-Settings-x64.exe'
+          if((Get-FileHash "package/$exe" -Algorithm SHA256).Hash.ToLowerInvariant() -ne $env:EXE_SHA256){throw 'EXE changed'}
+          $licenseProof=Get-Content package/LICENSES/runtime-license-manifest.json -Raw|ConvertFrom-Json
+          if(!$licenseProof.complete){throw 'Incomplete license gate'}
+          "$env:EXE_SHA256  $exe"|Set-Content -Encoding utf8NoBOM package/SHA256.txt
+          New-Item -ItemType Directory out|Out-Null
+          $zip='out/ChasePaw-Slint-Stage3-Portable-x64.zip'
+          Compress-Archive -Path package/* -DestinationPath $zip -CompressionLevel Optimal
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $z=[IO.Compression.ZipFile]::OpenRead((Resolve-Path $zip).Path)
+          try{
+            $actual=@($z.Entries|Where-Object {$_.Name} | ForEach-Object {$_.FullName.Replace('\','/')})
+            $expected=@(Get-ChildItem package -File -Recurse | ForEach-Object{[IO.Path]::GetRelativePath((Resolve-Path package).Path,$_.FullName).Replace('\','/')})
+            if($actual.Count -ne $expected.Count -or @(Compare-Object ($actual|Sort-Object) ($expected|Sort-Object) -CaseSensitive).Count){throw 'ZIP member mismatch'}
+            foreach($entry in $z.Entries){
+              if(!$entry.Name){continue}
+              $stream=$entry.Open();try{$h=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()}finally{$stream.Dispose()}
+              $source="package/$($entry.FullName)"
+              if($h -ne (Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash.ToLowerInvariant()){throw "ZIP bytes changed $source"}
+            }
+          }finally{$z.Dispose()}
+          $proof=[ordered]@{tested_source=$env:TESTED_SOURCE;tested_run=$env:TESTED_RUN;tested_artifact=$env:TESTED_ARTIFACT;exe_sha256=$env:EXE_SHA256;lock_canonical_sha256=$env:LOCK_SHA256;tested_lock_raw_sha256=$env:TESTED_LOCK_RAW_SHA256;zip_sha256=(Get-FileHash $zip -Algorithm SHA256).Hash.ToLowerInvariant();zip_bytes=(Get-Item $zip).Length;package_members=$expected;recompiled=$false;license_gate='passed'}
+          $proof|ConvertTo-Json -Depth 5|Set-Content -Encoding utf8NoBOM out/repackage-proof.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: 'ChasePaw-Slint-Stage3-Portable-x64-verified', path: out/ChasePaw-Slint-Stage3-Portable-x64.zip, if-no-files-found: error}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: Stage3-license-only-proof
+          path: |
+            package/LICENSES/runtime-license-manifest.json
+            out/repackage-proof.json
+
