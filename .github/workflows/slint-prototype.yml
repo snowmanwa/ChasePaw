@@ -1,0 +1,71 @@
+name: Slint settings stage one (independent)
+on:
+  push:
+    branches: [qa/slint-settings-prototype]
+    paths: ['prototype/slint-settings/**', '.github/workflows/slint-prototype.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-win-x64:
+    if: github.ref == 'refs/heads/qa/slint-settings-prototype'
+    runs-on: windows-2025
+    timeout-minutes: 40
+    defaults:
+      run:
+        shell: pwsh
+        working-directory: prototype/slint-settings
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust 1.95+
+        run: |
+          rustup toolchain install 1.95.0 --profile minimal
+          rustup default 1.95.0
+          rustup target add x86_64-pc-windows-msvc
+          rustc -Vv
+          cargo -V
+      - name: Build isolated AOT native executable
+        run: |
+          cargo generate-lockfile
+          cargo tree --locked --target x86_64-pc-windows-msvc -e normal,features | Set-Content -Encoding utf8 runtime-graph.txt
+          if(Select-String -Path runtime-graph.txt -Pattern 'i-slint-backend-qt v|i-slint-renderer-skia v|i-slint-renderer-femtovg v|slint-interpreter v|webview2|wgpu v'){throw 'Unexpected renderer/runtime graph'}
+          cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -Encoding utf8 cargo-metadata.json
+          cargo tree --locked --target x86_64-pc-windows-msvc -e normal,build --prefix none --format "{p}|{l}" | Sort-Object -Unique | Set-Content -Encoding utf8 active-dependency-licenses.txt
+          $bad = Get-Content active-dependency-licenses.txt | Where-Object { $_ -match '\|.*GPL' -and $_ -notmatch '(^|[^A-Za-z])MIT([^A-Za-z]|$)|Apache|BSD|ISC|Zlib|Unicode|Unlicense|LicenseRef-Slint-Royalty-free' }
+          if($bad){$bad;throw 'Unexpected license with GPL and no permissive/Slint royalty-free option; review required'}
+          cargo build --release --locked --target x86_64-pc-windows-msvc
+      - name: Package prototype and license notices
+        run: |
+          New-Item -ItemType Directory -Force output | Out-Null
+          Copy-Item target/x86_64-pc-windows-msvc/release/chasepaw-settings-prototype.exe output/ChasePaw-Slint-Stage1-Appearance-x64.exe
+          Copy-Item README.md,NOTICE,runtime-graph.txt,active-dependency-licenses.txt,Cargo.lock,cargo-metadata.json output/
+          Copy-Item assets/asset-manifest.json output/art-provenance.json
+          Copy-Item ../../LICENSE output/ChasePaw-LICENSE.txt
+          $pkg=Get-ChildItem "$env:USERPROFILE/.cargo/registry/src" -Recurse -Directory -Filter 'slint-1.19.1' | Select-Object -First 1
+          if(!$pkg){throw 'Cannot find Slint license package'}
+          New-Item -ItemType Directory -Force output/Slint-LICENSES | Out-Null
+          Get-ChildItem $pkg.FullName -Recurse -File | Where-Object {$_.Name -match 'LICENS|COPYING|NOTICE'} | ForEach-Object {Copy-Item $_.FullName output/Slint-LICENSES/ -Force}
+          Get-ChildItem output/Slint-LICENSES | Select-Object Name,Length | Format-Table
+          if(!(Get-ChildItem output/Slint-LICENSES -File)){throw 'Missing Slint license notices'}
+          Get-FileHash output/ChasePaw-Slint-Stage1-Appearance-x64.exe -Algorithm SHA256
+      - name: Native process and scene probes
+        run: ./qa/run.ps1 -Exe output/ChasePaw-Slint-Stage1-Appearance-x64.exe -Out output/evidence
+      - name: Convert renderer readback BMPs to PNG
+        if: always()
+        run: |
+          if(Test-Path output/evidence){
+            Add-Type -AssemblyName System.Drawing
+            Get-ChildItem output/evidence -Recurse -Filter '*.bmp' | ForEach-Object {
+              $img=[Drawing.Image]::FromFile($_.FullName)
+              $png=[IO.Path]::ChangeExtension($_.FullName,'.png')
+              $img.Save($png,[Drawing.Imaging.ImageFormat]::Png)
+              $img.Dispose();Remove-Item $_.FullName
+            }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ChasePaw-Slint-Stage1-Appearance-Win-x64
+          path: prototype/slint-settings/output/
+          if-no-files-found: warn
+          retention-days: 14

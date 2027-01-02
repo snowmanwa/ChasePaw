@@ -1,0 +1,224 @@
+import { Slider, ScrollView, AboutSlint, Palette } from "std-widgets.slint";
+import { Tokens } from "tokens.slint";
+struct Art { name: string, key: string, img: image }
+component Caption inherits Text {
+    color: Tokens.secondary-text; font-size: Tokens.font-caption; wrap: word-wrap;
+}
+component Label inherits Text {
+    color: Tokens.body-text; font-size: Tokens.font-body; vertical-alignment: center;
+}
+component Action inherits FocusScope {
+    in property <string> label;
+    in property <bool> selected;
+    in property <bool> emphasized;
+    in property <bool> allowed: true;
+    callback invoked();
+    accessible-role: button; accessible-label: root.label;
+    enabled: root.allowed;
+    key-pressed(event) => {
+        if (root.allowed && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
+        return reject;
+    }
+    Rectangle {
+        border-radius: Tokens.radius-control;
+        border-width: root.has-focus || root.selected ? 2px : Tokens.border-hairline;
+        border-color: root.has-focus || root.selected || root.emphasized ? Tokens.accent : Tokens.border;
+        background: root.emphasized ? Tokens.accent : root.selected ? Tokens.selection : mouse.has-hover && root.allowed ? Tokens.hover : Tokens.control;
+        animate background { duration: Tokens.hover-duration; easing: ease-out; }
+        Label {
+            x: 4px; width: parent.width - 8px;
+            text: root.label;
+            color: !root.allowed ? Tokens.disabled-text : root.emphasized ? Tokens.on-accent : Tokens.strong-text;
+            font-size: 13px; horizontal-alignment: center; wrap: word-wrap;
+        }
+        mouse := TouchArea { enabled: root.allowed; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+    }
+}
+component Tile inherits FocusScope {
+    in property <string> title;
+    in property <image> art;
+    in property <bool> selected;
+    callback invoked();
+    accessible-role: button; accessible-label: root.title;
+    key-pressed(event) => {
+        if (event.text == Key.Return || event.text == " ") { root.invoked(); return accept; }
+        return reject;
+    }
+    Rectangle {
+        background: root.selected ? Tokens.selection : mouse.has-hover ? Tokens.hover : Tokens.control;
+        border-width: root.selected || root.has-focus ? 2px : Tokens.border-hairline;
+        border-color: root.selected || root.has-focus ? Tokens.accent : Tokens.border;
+        border-radius: Tokens.radius-tile;
+        animate background { duration: Tokens.hover-duration; easing: ease-out; }
+        Image {
+            source: root.art;
+            width: min(parent.width - 16px, 72px); height: 72px;
+            x: (parent.width-self.width)/2; y: 4px;
+            image-fit: contain;
+        }
+        Label {
+            x: 3px; width: parent.width - 6px; y: parent.height - 30px; height: 26px;
+            text: root.title; color: root.selected ? Tokens.strong-text : Tokens.body-text;
+            font-weight: root.selected ? 600 : 400; horizontal-alignment: center; font-size: 12px; wrap: word-wrap;
+        }
+        if root.selected : Rectangle {
+            width: 19px; height: 19px; x: parent.width - 25px; y: 6px;
+            background: Tokens.accent; border-radius: 10px;
+            Text { text: "✓"; color: Tokens.on-accent; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
+        }
+        mouse := TouchArea { mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+    }
+}
+component Card inherits Rectangle {
+    in property <string> title;
+    in property <string> subtitle;
+    background: Tokens.surface; border-width: Tokens.border-hairline; border-color: Tokens.border; border-radius: Tokens.radius-card;
+    Text {
+        x: Tokens.spacing-lg; y: Tokens.spacing-lg; height: 27px; width: parent.width - 2*Tokens.spacing-lg;
+        text: root.title; font-size: Tokens.font-section; font-weight: 600; color: Tokens.strong-text; vertical-alignment: center;
+    }
+    if root.subtitle != "" : Caption { x: Tokens.spacing-lg; y: 44px; width: parent.width-2*Tokens.spacing-lg; height: 20px; text: root.subtitle; }
+}
+export component SettingsWindow inherits Window {
+    title: "ChasePaw 设置 · 阶段一 / Slint";
+    min-width: 820px; min-height: 540px;
+    preferred-width: 1120px; preferred-height: 720px;
+    default-font-family: "Microsoft YaHei UI"; default-font-size: Tokens.font-body;
+    background: Tokens.base;
+    in-out property <int> pet-index: 0; // Settings.coat, preferences line 1
+    in-out property <int> pet-size: 78; // Settings.size, preferences line 2
+    in-out property <float> pet-opacity: 100; // Settings.opacity, opacity=10..100
+    in-out property <bool> dark-mode <=> Tokens.dark; // UI-only preview; production follows Windows, no persisted theme key
+    in-out property <bool> reduce-motion <=> Tokens.reduce-motion; // system motion preference, read-only from Win32
+    in-out property <bool> show-about: false;
+    in-out property <string> status-line: "外观预览 · 未连接桌宠";
+    out property <float> scroll-pos: -viewport.content-y / 1px;
+    out property <float> scroll-limit: max(0, (viewport.content-height-viewport.visible-height)/1px);
+    out property <string> selected-key: root.pets[root.pet-index].key;
+    private property <length> left-w: root.width < 940px ? 218px : 264px;
+    private property <[string]> tabs: ["外观", "指针", "互动", "性能"];
+    private property <[Art]> pets: [
+        { name: "黑猫", key: "black", img: @image-url("../assets/pet-00.png") },
+        { name: "橘猫", key: "orange", img: @image-url("../assets/pet-01.png") },
+        { name: "三花猫", key: "calico", img: @image-url("../assets/pet-02.png") },
+        { name: "金渐层", key: "golden", img: @image-url("../assets/pet-03.png") },
+        { name: "熊喵喵", key: "panda", img: @image-url("../assets/pet-04.png") },
+        { name: "耄耋", key: "maodie", img: @image-url("../assets/pet-05.png") },
+        { name: "小狗", key: "dog", img: @image-url("../assets/pet-06.png") },
+        { name: "巴哥犬", key: "pug", img: @image-url("../assets/pet-07.png") },
+        { name: "腊肠犬", key: "dachshund", img: @image-url("../assets/pet-08.png") },
+        { name: "金毛", key: "retriever", img: @image-url("../assets/pet-09.png") },
+        { name: "金丝熊", key: "hamster", img: @image-url("../assets/pet-10.png") },
+        { name: "灰兔", key: "rabbit", img: @image-url("../assets/pet-11.png") },
+        { name: "银渐层", key: "silver", img: @image-url("../assets/pet-12.png") },
+        { name: "三花德文", key: "devon", img: @image-url("../assets/pet-13.png") },
+        { name: "蓝灰英长", key: "longhair", img: @image-url("../assets/pet-14.png") },
+    ];
+    changed dark-mode => { Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light; }
+    init => { Palette.color-scheme = ColorScheme.dark; }
+    function reset-preview() {
+        root.pet-index = 0; root.pet-size = 78; root.pet-opacity = 100; root.dark-mode = true;
+        root.status-line = "已恢复本窗口默认外观";
+    }
+    Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: 72px; background: Tokens.base;
+        Image { x: 13px; y: 12px; width: 47px; height: 47px; source: root.pets[0].img; }
+        Text { x: 62px; y: 12px; height: 27px; text: "ChasePaw"; color: Tokens.strong-text; font-size: Tokens.font-title; font-weight: 700; }
+        Caption { x: 62px; y: 41px; text: "设置 · 外观原型 / 1"; }
+        Rectangle {
+            x: root.left-w + 36px; y: 13px; height: 46px; width: root.width - self.x - 22px;
+            background: Tokens.base-soft; border-radius: Tokens.radius-card;
+            for name[i] in root.tabs : Rectangle {
+                x: i * parent.width / 4 + 4px; y: 4px; width: parent.width / 4 - 8px; height: 38px;
+                background: i == 0 ? Tokens.surface : Tokens.base-soft; border-radius: Tokens.radius-control;
+                border-width: i == 0 ? 1px : 0px; border-color: Tokens.border;
+                Label { x: 6px; y: 0px; width: parent.width - 12px; height: i == 0 ? parent.height : 20px; text: name; font-weight: i==0 ? 600 : 400; color: i==0 ? Tokens.strong-text : Tokens.disabled-text; horizontal-alignment: center; }
+                if i == 0 : Rectangle { x: (parent.width-28px)/2; width: 28px; y: parent.height-4px; height: 3px; border-radius: 2px; background: Tokens.accent; }
+                if i != 0 : Text { x: 0px; width: parent.width; y: 22px; height: 13px; text: "后续阶段"; font-size: 10px; color: Tokens.disabled-text; horizontal-alignment: center; }
+            }
+        }
+        Rectangle { x: 18px; y: parent.height-1px; width: parent.width-36px; height: 1px; background: Tokens.border; }
+    }
+    left := Rectangle {
+        x: 18px; y: 86px; width: root.left-w; height: root.height - 158px;
+        background: Tokens.surface; border-color: Tokens.border; border-width: 1px; border-radius: Tokens.radius-card;
+        Label { x: 14px; y: 11px; width: parent.width-28px; height: 24px; text: "实时选择预览"; font-weight: 600; color: Tokens.strong-text; }
+        stage := Rectangle {
+            x: 12px; y: 43px; width: parent.width - 24px; height: max(155px, parent.height - 192px);
+            background: @linear-gradient(155deg, Tokens.stage-top, Tokens.stage-bottom);
+            border-width: 1px; border-color: Tokens.border; border-radius: Tokens.radius-tile;
+            Rectangle {
+                x: 10px; y: 10px; width: 80px; height: 23px; border-radius: 11px; background: Tokens.chip-bg;
+                Text { text: "即时更新"; font-size: 11px; color: Tokens.chip-text; vertical-alignment: center; horizontal-alignment: center; }
+            }
+            Image {
+                source: root.pets[root.pet-index].img;
+                width: min(parent.width-18px, parent.height-52px) * (root.pet-size == 55 ? 0.70 : root.pet-size == 116 ? 1.0 : 0.87);
+                height: self.width;
+                x: (parent.width-self.width)/2 - 7px; y: (parent.height-self.height)/2 + 10px;
+                opacity: root.pet-opacity / 100; image-fit: contain; image-rendering: smooth;
+                animate width, height, x, y { duration: Tokens.select-duration; easing: ease-out; }
+                animate opacity { duration: Tokens.hover-duration; }
+            }
+            Image { source: @image-url("../assets/cursor-00.png"); width: 46px; height: 46px; x: parent.width-58px; y: 44px; image-fit: contain; }
+            Caption { x: 10px; y: parent.height-26px; width: parent.width-20px; height: 18px; text: "项目原始 Sit 渲染帧"; horizontal-alignment: center; }
+        }
+        Text { x: 14px; y: stage.y+stage.height+13px; width: parent.width-28px; height: 26px; text: root.pets[root.pet-index].name; font-size: 18px; font-weight: 600; color: Tokens.strong-text; horizontal-alignment: center; }
+        Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width-28px; height: 20px; text: "尺寸 \{root.pet-size} · 透明度 \{Math.round(root.pet-opacity)}%"; horizontal-alignment: center; }
+        Rectangle { x: 16px; y: stage.y+stage.height+68px; width: parent.width-32px; height: 1px; background: Tokens.border; }
+        Caption { x: 16px; y: stage.y+stage.height+80px; width: parent.width-32px; height: 38px; text: root.status-line; horizontal-alignment: center; }
+        Caption { x: 16px; y: parent.height-24px; width: parent.width-32px; height: 16px; text: "本地演示 · 不改系统"; horizontal-alignment: center; }
+    }
+    viewport := ScrollView {
+        x: root.left-w + 36px; y: 86px; width: root.width-self.x-20px; height: root.height-158px;
+        content-width: self.visible-width; content-height: 700px;
+        horizontal-scrollbar-policy: always-off; vertical-scrollbar-policy: as-needed;
+        Rectangle {
+            x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 700px;
+            Card { x: 0px; y: 0px; width: parent.width; height: 410px; title: "动物伙伴 · 15 款"; subtitle: "选择动物，左侧立即更新预览";
+                for pet[i] in root.pets : Tile {
+                    x: 14px+Math.mod(i,5)*((parent.width-72px)/5+11px);
+                    y: 76px+Math.floor(i/5)*106px;
+                    width: (parent.width-72px)/5; height: 98px;
+                    title: pet.name; art: pet.img; selected: i == root.pet-index;
+                    invoked => { root.pet-index = i; root.status-line = "已切换演示动物"; }
+                }
+                Caption { x: 16px; y: 388px; width: parent.width-32px; text: "15 款原项目渲染素材，未新增图标或宠物资源。"; font-size: 11px; }
+            }
+            Card { x: 0px; y: 424px; width: parent.width; height: 260px; title: "显示设置"; subtitle: "大小、透明度和界面主题";
+                Label { x: 16px; y: 76px; width: 94px; height: 36px; text: "宠物尺寸"; }
+                for sz[i] in [55,78,116] : Action {
+                    x: 120px+i*(parent.width-136px)/3; y: 76px; width: (parent.width-136px)/3-6px; height: 36px;
+                    label: "\{sz}"; selected: root.pet-size == sz; invoked => { root.pet-size = sz; }
+                }
+                Label { x: 16px; y: 128px; width: 94px; height: 34px; text: "透明度"; }
+                Slider { x: 120px; y: 128px; width: parent.width-194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; }
+                Label { x: parent.width-64px; y: 128px; width: 58px; height: 34px; text: "\{Math.round(root.pet-opacity)}%"; }
+                Label { x: 16px; y: 182px; width: 94px; height: 36px; text: "界面主题"; }
+                Action { x: 120px; y: 182px; width: (parent.width-142px)/2; height: 36px; label: "浅色预览"; selected: !root.dark-mode; invoked => { root.dark-mode = false; } }
+                Action { x: 126px+(parent.width-142px)/2; y: 182px; width: (parent.width-142px)/2; height: 36px; label: "深色预览"; selected: root.dark-mode; invoked => { root.dark-mode = true; } }
+                Caption { x: 16px; y: 235px; width: parent.width-32px; text: "生产版界面跟随 Windows；这里的主题切换仅用于视觉验收。"; font-size: 11px; }
+            }
+        }
+    }
+    Rectangle {
+        x: 0px; y: parent.height-58px; width: parent.width; height: 58px; background: Tokens.surface;
+        Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Tokens.border; }
+        Text { x: 18px; y: 9px; height: 19px; text: "阶段 1 / 4　外观"; font-weight: 600; font-size: 13px; color: Tokens.strong-text; }
+        Caption { x: 18px; y: 30px; height: 18px; width: parent.width-350px; text: "仅原型 · 不写配置 · 其他页面等待验收"; }
+        Action { x: parent.width-298px; y: 10px; width: 70px; height: 38px; label: "关于"; invoked => { root.show-about = true; } }
+        Action { x: parent.width-220px; y: 10px; width: 106px; height: 38px; label: "恢复默认"; invoked => { root.reset-preview(); } }
+        Action { x: parent.width-106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; invoked => { root.status-line = "已应用演示外观 · 无系统写入"; } }
+    }
+    if root.show-about : Rectangle {
+        x: 0px; y: 0px; width: parent.width; height: parent.height; background: #00000080;
+        TouchArea {}
+        Rectangle {
+            width: min(520px,parent.width-60px); height: 305px; background: Tokens.surface; border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
+            Text { x: 22px; y: 16px; width: parent.width-44px; height: 30px; text: "关于 ChasePaw · 阶段一"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
+            Caption { x: 22px; y: 58px; width: parent.width-44px; height: 94px; text: "原型使用 Rust + Slint 1.19.1（winit / software），Windows 原生窗口。Mica 相似静态材质，不是 DWM Mica。原始猫角色及动画引擎：@bitan_builds · catcursor.space。"; }
+            AboutSlint { x: 22px; y: 151px; width: parent.width-44px; height: 84px; }
+            Action { x: parent.width-108px; y: parent.height-55px; width: 90px; height: 38px; label: "关闭"; invoked => { root.show-about = false; } }
+        }
+    }
+}

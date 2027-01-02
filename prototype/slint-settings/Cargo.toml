@@ -1,0 +1,23 @@
+[package]
+name = "chasepaw-settings-prototype"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.95"
+license = "MIT"
+publish = false
+build = "build.rs"
+
+[workspace]
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "backend-winit", "renderer-software", "compat-1-18"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
+panic = "abort"

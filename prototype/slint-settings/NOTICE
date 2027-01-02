@@ -1,0 +1,8 @@
+ChasePaw settings appearance prototype, Stage 1 only.
+New prototype code: MIT as ChasePaw.
+Original cat characters and animation engine: @bitan_builds, https://catcursor.space/.
+Artwork is supplied by the existing ChasePaw native-render evidence; see asset-manifest.json.
+Slint 1.19.1: selected under the Slint Royalty-free Desktop, Mobile and Web Applications License 2.0
+(https://slint.dev/legal/royalty-free/2.0/), not GPL; official AboutSlint attribution is accessible through
+the top-level About button. Distribution includes Slint license files. Embedded artwork does not
+change the original project or third-party notices. Other dependencies retain their own licenses.

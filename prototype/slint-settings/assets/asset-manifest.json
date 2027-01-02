@@ -1,0 +1,570 @@
+{
+  "title": "ChasePaw Slint stage one actual display asset provenance",
+  "source_notice": "Pet artwork is the actual project’s independently rendered v0.8 native Sit frame #9 display PNGs; all original pixel colors/alpha preserved after crop and padding. Cursor artwork is the approved v1.2 final art source 9da50fed...; actual 64px raw buffers from its previously verified export. No outside icons or replacement animals. Browser glass is a CSS mock, not proof of native Acrylic.",
+  "pet_repository": "snowmanwa/CatCursor-Windows-rust",
+  "pet_repo_commit": "b85b79dfb9852560ae0c005215dededdd64bb214",
+  "pet_display_render_sha_table": "docs/v08-preview-sha256.csv",
+  "cursor_art_commit": "9da50fed6178d0e1ee49ddc93f1d4b159067ea1e",
+  "cursor_src_blob": "e46c71c1377a3b42f3c746253077b23bdaacee92",
+  "cursor_src_sha256": "b13034e0dd66fc224faf327cb6d6b5b46498a1d74fd0d83e542500bb9e74dd7b",
+  "cursor_evidence_zip_sha256": "6c4748a1e9c9c0310220c33b1ce522afd485c9b06fabf36d416a44dec33fbdb2",
+  "pet_attribution": "Original cat characters and animation engine by @bitan_builds, official site catcursor.space; community Rust project renders, attribution retained in prototype documentation.",
+  "pets": [
+    {
+      "file": "pet-00.png",
+      "bytes": 10121,
+      "sha256": "9ccb80c06ed5fc9cb94d1c058f399bfa4b1b8b3753592bd0589b8dbfbc2f4d9a",
+      "role": 0,
+      "key": "black",
+      "name_zh": "黑猫",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/00-black.png",
+      "source_git_blob": "364aa92114cd3155398bdf88c9b2df155f5963d1",
+      "source_png_sha256": "0fc7d88dfcba93d739324d147875f21133e7184d4f99750bfe8e90a92e74d417",
+      "source_native_rust_bgra_sha256": "e1c1203ea9a02a630099ae5c3d021a29d5ff4ab47068d7ee0d6884dc4c132ba0",
+      "source_native_cpp_bgra_sha256": "e1c1203ea9a02a630099ae5c3d021a29d5ff4ab47068d7ee0d6884dc4c132ba0",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        236,
+        127,
+        422,
+        329
+      ],
+      "output_alpha_bbox": [
+        35,
+        27,
+        221,
+        229
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-01.png",
+      "bytes": 13597,
+      "sha256": "18cdfbaa1a057f2ce5d1d54141c92486dc454836793473c33a7b06f43413d3f2",
+      "role": 1,
+      "key": "orange",
+      "name_zh": "橘猫",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/01-orange.png",
+      "source_git_blob": "3f2fa9265905b43c55df81953ea39746fd8e16ee",
+      "source_png_sha256": "38a633ab22eaead2d76dd38a83c88ba7b2852b8cdb631b85c9ceafb08f6ac348",
+      "source_native_rust_bgra_sha256": "f53c1ec042215ca23045c470019c0506e4909a3f05651f242564ff009bb78d61",
+      "source_native_cpp_bgra_sha256": "f53c1ec042215ca23045c470019c0506e4909a3f05651f242564ff009bb78d61",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        236,
+        127,
+        422,
+        329
+      ],
+      "output_alpha_bbox": [
+        35,
+        27,
+        221,
+        229
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-02.png",
+      "bytes": 13677,
+      "sha256": "e83795a95920360628779615f9c633907b2982ce3aaac72554e7b85e7ac3022b",
+      "role": 2,
+      "key": "calico",
+      "name_zh": "三花猫",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/02-calico.png",
+      "source_git_blob": "d629aa097e3df0c75e52137a7b39208d5dcc551b",
+      "source_png_sha256": "e1ee8b5df44d99d2dc4bbfe3f3d0aee52995982bc4cfbc40b4e0115a903031b1",
+      "source_native_rust_bgra_sha256": "a0b53eb4db5954b4e2ed6c6bb837d66704b16bd0b7f4be10309fdd8033bf101b",
+      "source_native_cpp_bgra_sha256": "a0b53eb4db5954b4e2ed6c6bb837d66704b16bd0b7f4be10309fdd8033bf101b",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        236,
+        127,
+        422,
+        329
+      ],
+      "output_alpha_bbox": [
+        35,
+        27,
+        221,
+        229
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-03.png",
+      "bytes": 26036,
+      "sha256": "0567bf8c9d67366be6dcf46c262cc0312b0cf90f972cca739175c6e0835b67b1",
+      "role": 3,
+      "key": "golden",
+      "name_zh": "金渐层",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/03-golden.png",
+      "source_git_blob": "23906193601481f936720eb7499f831ece9b0190",
+      "source_png_sha256": "7f85b6267959b46269de74aa5d6a4043c6d1417420dd52bca86b188ef8ccd83c",
+      "source_native_rust_bgra_sha256": "1db3ec3ffa61aef58e936c591021e3d4720f3e3d7baae0d6e1a385de97f53b0d",
+      "source_native_cpp_bgra_sha256": "1db3ec3ffa61aef58e936c591021e3d4720f3e3d7baae0d6e1a385de97f53b0d",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        231,
+        121,
+        427,
+        331
+      ],
+      "output_alpha_bbox": [
+        30,
+        23,
+        226,
+        233
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-04.png",
+      "bytes": 15427,
+      "sha256": "6fed3bf0209d86a5913fbcd03e8c3c6745c1e8824058f3909883ac720d41f730",
+      "role": 4,
+      "key": "panda",
+      "name_zh": "熊喵喵",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/04-panda.png",
+      "source_git_blob": "6031ebba1e2b6ed7e210558d82b3e826b7f088e9",
+      "source_png_sha256": "b19650eced851968e4824d3493805dd8f79fb13b0601eb9571f2b3a164d3fea1",
+      "source_native_rust_bgra_sha256": "238190456ca160bc33d500c902df36202e102bde1c2513fa583c3cb87db5cc6d",
+      "source_native_cpp_bgra_sha256": "238190456ca160bc33d500c902df36202e102bde1c2513fa583c3cb87db5cc6d",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        233,
+        142,
+        384,
+        333
+      ],
+      "output_alpha_bbox": [
+        52,
+        32,
+        203,
+        223
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-05.png",
+      "bytes": 14964,
+      "sha256": "98370ba5af655529f2449cc4cb874a07a47123b0470ab55d0a8def5ee6730ef9",
+      "role": 5,
+      "key": "maodie",
+      "name_zh": "耄耋",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/05-maodie.png",
+      "source_git_blob": "700ff759cee9d9c9ee491035a834b3169a60c964",
+      "source_png_sha256": "af83360173bb2d904998c027d971e9c76786fdc13c0f05b8db9bb2d894b53254",
+      "source_native_rust_bgra_sha256": "ebb6fd2b8a2d2d33ffd7316e04257fa54329b833d3c18cd55400e96ff45d055b",
+      "source_native_cpp_bgra_sha256": "ebb6fd2b8a2d2d33ffd7316e04257fa54329b833d3c18cd55400e96ff45d055b",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        229,
+        150,
+        424,
+        331
+      ],
+      "output_alpha_bbox": [
+        30,
+        37,
+        225,
+        218
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-06.png",
+      "bytes": 11679,
+      "sha256": "d3f979f5dcc548045c8ba8e5bda1f16706ae7b3086e5d5e34f212e102892771e",
+      "role": 6,
+      "key": "dog",
+      "name_zh": "小狗",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/06-dog.png",
+      "source_git_blob": "23365daf95dea28c426b06ec5979a8537c1420dd",
+      "source_png_sha256": "a63c2538507fc4aafea832dc23728851ac9ca14d8bcb603e73c40eec8e2483f4",
+      "source_native_rust_bgra_sha256": "b0b36f8bfa5eb6f17d5370cbabaf02718c54eedc568a641f215dc76f0fc04ef6",
+      "source_native_cpp_bgra_sha256": "b0b36f8bfa5eb6f17d5370cbabaf02718c54eedc568a641f215dc76f0fc04ef6",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        227,
+        155,
+        401,
+        338
+      ],
+      "output_alpha_bbox": [
+        41,
+        36,
+        215,
+        219
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-07.png",
+      "bytes": 11027,
+      "sha256": "8fb81b8d8739e5926fe69d1b456dadec33783236d7ec61c5cca3227d31166c1b",
+      "role": 7,
+      "key": "pug",
+      "name_zh": "巴哥犬",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/07-pug.png",
+      "source_git_blob": "7379c71142cfec0e1154b1473da5ac0772dd8ad8",
+      "source_png_sha256": "6a7009f6e4866258d28e27546d34c0c897cbf0727e271107f13d371c7b9e3a7e",
+      "source_native_rust_bgra_sha256": "a28d12595a2574dcd8af0d1368e6a56663c80c0ba1a54dc0c53525c3e0e9bb21",
+      "source_native_cpp_bgra_sha256": "a28d12595a2574dcd8af0d1368e6a56663c80c0ba1a54dc0c53525c3e0e9bb21",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        226,
+        161,
+        377,
+        333
+      ],
+      "output_alpha_bbox": [
+        52,
+        42,
+        203,
+        214
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-08.png",
+      "bytes": 12355,
+      "sha256": "8e2676326975422702f24ad5f2dbb6ef195de08214c0951051871a6605eb22b4",
+      "role": 8,
+      "key": "dachshund",
+      "name_zh": "腊肠犬",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/08-dachshund.png",
+      "source_git_blob": "e28b5ca1e5f4a757b0c2dfdad5cd5e3747ccc158",
+      "source_png_sha256": "797a9142d17f33c5c0039b6f5c62bdffbd5b9bee5c3a85eef3988390da3574d5",
+      "source_native_rust_bgra_sha256": "85bd07284faf9dc0a2f75e45cefa4f04fb22d291f6436e8fc9153f635db0cada",
+      "source_native_cpp_bgra_sha256": "85bd07284faf9dc0a2f75e45cefa4f04fb22d291f6436e8fc9153f635db0cada",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        236,
+        163,
+        406,
+        342
+      ],
+      "output_alpha_bbox": [
+        43,
+        38,
+        213,
+        217
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-09.png",
+      "bytes": 14208,
+      "sha256": "77e632c6cb5bc47f92fd5b5ba06862eee50b7d03afa91cec468123a21fe3ff12",
+      "role": 9,
+      "key": "retriever",
+      "name_zh": "金毛",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/09-retriever.png",
+      "source_git_blob": "25f805d0305e88b4f3b5376582e462a6bd7e12c9",
+      "source_png_sha256": "d3307f6b308e299bf37d6ec654a0c9e22ffdcb5c8fde280fc0cbbe0da3e3ae24",
+      "source_native_rust_bgra_sha256": "650e4d4a1f87bd70a0b730ce58a75376e42385af68daae747808515b8bec017b",
+      "source_native_cpp_bgra_sha256": "650e4d4a1f87bd70a0b730ce58a75376e42385af68daae747808515b8bec017b",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        221,
+        146,
+        428,
+        344
+      ],
+      "output_alpha_bbox": [
+        24,
+        29,
+        231,
+        227
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-10.png",
+      "bytes": 11322,
+      "sha256": "0e6a8a47724253ba4b00bb6ad7fcbeae8a0f5f6402752d085cd8316a581e3c1c",
+      "role": 10,
+      "key": "hamster",
+      "name_zh": "金丝熊",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/10-hamster.png",
+      "source_git_blob": "e38597b679f9b5075a94c0d0cf7e60c1f05a89b6",
+      "source_png_sha256": "47bd4a587313d965c9a0beb431e5be4d0198e08ba2159cbbfbc954a33be5c251",
+      "source_native_rust_bgra_sha256": "80bb3b566742906b33012164e38ff15b6218f6f785ca1e746aa9c019bfbbf936",
+      "source_native_cpp_bgra_sha256": "80bb3b566742906b33012164e38ff15b6218f6f785ca1e746aa9c019bfbbf936",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        233,
+        175,
+        369,
+        328
+      ],
+      "output_alpha_bbox": [
+        60,
+        51,
+        196,
+        204
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-11.png",
+      "bytes": 11811,
+      "sha256": "b23851909b6d86e5746c3888583c574932e06d0b8c99e3fd486913cc183f31f6",
+      "role": 11,
+      "key": "rabbit",
+      "name_zh": "灰兔",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/11-rabbit.png",
+      "source_git_blob": "b0240707080ea67f20af7ea1865b82c425085613",
+      "source_png_sha256": "f33d8db818eecd4fa4be0b6cff06baaa80cb763b9b50c90a04dc858b739362d8",
+      "source_native_rust_bgra_sha256": "24560ddaa899ad3c03547d536bc94e10bd6027d1e0dcbf5c71f5ab6d107c33c3",
+      "source_native_cpp_bgra_sha256": "24560ddaa899ad3c03547d536bc94e10bd6027d1e0dcbf5c71f5ab6d107c33c3",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        242,
+        123,
+        371,
+        329
+      ],
+      "output_alpha_bbox": [
+        63,
+        25,
+        192,
+        231
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-12.png",
+      "bytes": 19465,
+      "sha256": "02bf0d132ee031f58e3aad927e5c401899064e7a92f5d7249a6c18c40899308b",
+      "role": 12,
+      "key": "silver",
+      "name_zh": "银渐层",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/12-silver.png",
+      "source_git_blob": "fcee132da5ff9ce882c12a561138e1d65688bea6",
+      "source_png_sha256": "0a358567b8fe3492e78d978f14a9c75db7a2bc92351543d84c4c88bec761c934",
+      "source_native_rust_bgra_sha256": "c1fd0b7f0a2a9d41e4fae4e8450de0c94d228627a2a200e741bd4f36a9c73cc8",
+      "source_native_cpp_bgra_sha256": "c1fd0b7f0a2a9d41e4fae4e8450de0c94d228627a2a200e741bd4f36a9c73cc8",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        234,
+        143,
+        430,
+        330
+      ],
+      "output_alpha_bbox": [
+        30,
+        34,
+        226,
+        221
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-13.png",
+      "bytes": 20581,
+      "sha256": "48ec882e998eee54afaea4f4b5b6e56ff9ab75aad1db938e49d7e309087836da",
+      "role": 13,
+      "key": "devon",
+      "name_zh": "三花德文",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/13-devon.png",
+      "source_git_blob": "7a6c136b31d7487b8fd4e53e3cb51166b205704f",
+      "source_png_sha256": "83056049c9b4efa1de0cc15a47deb2b1680348543d3b842dced85640f17825a4",
+      "source_native_rust_bgra_sha256": "f807d8c15564ae4e87771ff6d7e5919363e6c731772bae42a8fccd6b184a3183",
+      "source_native_cpp_bgra_sha256": "f807d8c15564ae4e87771ff6d7e5919363e6c731772bae42a8fccd6b184a3183",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        228,
+        122,
+        447,
+        329
+      ],
+      "output_alpha_bbox": [
+        18,
+        24,
+        237,
+        231
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    },
+    {
+      "file": "pet-14.png",
+      "bytes": 22375,
+      "sha256": "6bffad2607152acf740080ad71bc8504283a1e7f53a3f89b642ededa099a9540",
+      "role": 14,
+      "key": "longhair",
+      "name_zh": "蓝灰英长",
+      "dimensions": [
+        256,
+        256
+      ],
+      "rgba": true,
+      "source_path": "docs/v08-native-pets/14-longhair.png",
+      "source_git_blob": "9435568bf3b8290310322fb8f14539b474c684d1",
+      "source_png_sha256": "f463b9cd652a47f2680649352cb887da31910ebf021eb559b35efe7f39ad5503",
+      "source_native_rust_bgra_sha256": "514172af112147dc1e50338ce8a38595b47d15009cff83358898e90ff7ee9882",
+      "source_native_cpp_bgra_sha256": "514172af112147dc1e50338ce8a38595b47d15009cff83358898e90ff7ee9882",
+      "source_dimensions": [
+        600,
+        600
+      ],
+      "source_alpha_bbox": [
+        234,
+        149,
+        437,
+        328
+      ],
+      "output_alpha_bbox": [
+        26,
+        38,
+        229,
+        217
+      ],
+      "transform": "Crop alpha bbox; center on transparent 256x256 canvas; original pixel samples unchanged (no scaling)."
+    }
+  ],
+  "cursors": [
+    {
+      "file": "cursor-00.png",
+      "bytes": 2326,
+      "sha256": "a2fcfd8abc0fff4d0c200f59d2bffe44efe145b474e0dd6cb15f8b5042a023a2",
+      "role": 0,
+      "name_en": "Normal",
+      "name_zh": "正常选择",
+      "dimensions": [
+        64,
+        64
+      ],
+      "rgba": true,
+      "hotspot": [
+        6,
+        6
+      ],
+      "frame": 0,
+      "animated": false,
+      "source_raw_bgra_sha256": "d9ccf4d144426ce9ed724d973031dc85dd15ac3cf9f518de40120c9df2bf20bc",
+      "source_frame": "after/r00-n64-f0.bgra",
+      "transform": "Exact premultiplied BGRA->straight RGBA PNG; re-premultiplication reproduces all original bytes. No scaling."
+    }
+  ],
+  "animations": [],
+  "counts": {
+    "pets": 15,
+    "cursors": 1,
+    "animations": 0
+  },
+  "png_bytes_total": 230971
+}

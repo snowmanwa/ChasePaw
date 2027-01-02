@@ -1,0 +1,38 @@
+// Stage 1 shared design tokens. Opaque static Mica-inspired surfaces.
+// No DWM backdrop, acrylic, wallpaper capture, or alpha-translucent window.
+export global Tokens {
+    in-out property <bool> dark: true;
+    in-out property <bool> reduce-motion: false;
+    out property <color> base: dark ? #1b1e25 : #eef1f8;
+    out property <color> base-soft: dark ? #262d37 : #e4e9f4;
+    out property <color> surface: dark ? #242a34 : #fcfdff;
+    out property <color> control: dark ? #303844 : #f4f6fa;
+    out property <color> hover: dark ? #3a414d : #edf1f7;
+    out property <color> border: dark ? #46505e : #d2dbe6;
+    out property <color> strong-text: dark ? #f2f4f8 : #202834;
+    out property <color> body-text: dark ? #d2dae6 : #344354;
+    out property <color> secondary-text: dark ? #aebacc : #5a6c82;
+    out property <color> disabled-text: dark ? #8994a4 : #738095;
+    out property <color> accent: dark ? #ff9c84 : #ba4935;
+    out property <color> on-accent: dark ? #1a2028 : #ffffff;
+    out property <color> selection: dark ? #473936 : #fff0eb;
+    out property <color> stage-top: dark ? #323d4e : #dfe9f6;
+    out property <color> stage-bottom: dark ? #272e39 : #eff2f9;
+    out property <color> chip-bg: dark ? #28483c : #dfefe4;
+    out property <color> chip-text: dark ? #b0ebc8 : #236341;
+    out property <length> spacing-xs: 4px;
+    out property <length> spacing-sm: 8px;
+    out property <length> spacing-md: 12px;
+    out property <length> spacing-lg: 16px;
+    out property <length> spacing-xl: 24px;
+    out property <length> radius-control: 7px;
+    out property <length> radius-tile: 10px;
+    out property <length> radius-card: 14px;
+    out property <length> border-hairline: 1px;
+    out property <length> font-caption: 12px;
+    out property <length> font-body: 14px;
+    out property <length> font-section: 16px;
+    out property <length> font-title: 22px;
+    out property <duration> hover-duration: reduce-motion ? 0ms : 105ms;
+    out property <duration> select-duration: reduce-motion ? 0ms : 130ms;
+}
