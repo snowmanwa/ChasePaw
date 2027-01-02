@@ -79,7 +79,7 @@ foreach($scale in @('1.0','1.75')){
   [ordered]@{slint_scale_override=$scale;host_GetDpiForWindow=$dpi;host_client_rect_pixels=@($clientW,$clientH);meaning="Renderer-scale override. This is not a physical monitor DPI change.";window_handle_observed=($dpi -gt 0)}|ConvertTo-Json|Set-Content -Encoding utf8 (Join-Path $scene 'dpi-manifest.json')
   if(!$q.WaitForExit(45000)){Stop-Process -Id $q.Id -Force; $failed=$true;Write-Warning "Scene $scale timed out";continue}
   if(Test-Path (Join-Path $scene 'probe.txt')){Get-Content (Join-Path $scene 'probe.txt')}
-  if($q.ExitCode -ne 0 -or $dpi -eq 0){$failed=$true;Write-Warning "Scene $scale: exit $($q.ExitCode), dpi $dpi"}
+  if($q.ExitCode -ne 0 -or $dpi -eq 0){$failed=$true;Write-Warning "Scene $($scale): exit $($q.ExitCode), dpi $dpi"}
 }
 Remove-Item Env:SLINT_SCALE_FACTOR -ErrorAction SilentlyContinue
 if($failed){throw 'One or more native scene probes failed'}

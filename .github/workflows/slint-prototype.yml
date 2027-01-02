@@ -34,7 +34,7 @@ jobs:
           key: slint-stage1-win-x64-rust196-${{ hashFiles('prototype/slint-settings/Cargo.toml') }}
       - name: Build isolated AOT native executable
         run: |
-          cargo generate-lockfile
+          if(!(Test-Path Cargo.lock)){throw "Stage 1 checked lockfile missing"}
           cargo tree --locked --target x86_64-pc-windows-msvc -e normal,features | Set-Content -Encoding utf8 runtime-graph.txt
           if(Select-String -Path runtime-graph.txt -Pattern 'i-slint-backend-qt v|i-slint-renderer-skia v|i-slint-renderer-femtovg v|slint-interpreter v|webview2|wgpu v'){throw 'Unexpected renderer/runtime graph'}
           cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -Encoding utf8 cargo-metadata.json
@@ -46,6 +46,7 @@ jobs:
           cargo build --release --locked --target x86_64-pc-windows-msvc
       - uses: actions/cache/save@v4
         if: always() && steps.rust-prototype-cache.outputs.cache-hit != 'true'
+        continue-on-error: true
         with:
           path: |
             ~/.cargo/registry/index
