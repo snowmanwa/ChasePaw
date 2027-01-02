@@ -22,7 +22,7 @@ mod child_lifecycle_probe{
   pub(super) fn new()->Result<Self,String>{
    let out=PathBuf::from(std::env::var_os("CHASEPAW_QA_CHILD_CSV").ok_or("QA child CSV absent")?);
    let scenario=std::env::var("CHASEPAW_QA_CHILD_SCENARIO").map_err(|e|e.to_string())?;
-   if !matches!(scenario.as_str(),"normal"|"rapid"|"crash"|"denied"|"parentkill"){return Err("QA unknown scenario".into())}
+   if !matches!(scenario.as_str(),"normal"|"rapid"|"crash"|"denied"|"parentkill"|"seed"){return Err("QA unknown scenario".into())}
    let mut csv=std::fs::File::create(&out).map_err(|e|e.to_string())?;
    writeln!(csv,"epoch_ms,t_s,pid,scenario,phase,coat,bake_coat,scale_bits,bake_state,done,total,index_ready,disk_bytes,disk_file,chosen,live,worker_elapsed_ms,successful_child_launches,active_child_pid,parent_full_stage_calls,foreground_rasters,disk_decodes,app_frames,sleeping,settings_open,actual_dpi").map_err(|e|e.to_string())?;
    let now=Instant::now();Ok(Self{csv,out,clock:now,changed:now,last:now,scenario,stage:0,scale:0.,hwnd:std::ptr::null_mut(),dpi:0,first_pid:0,launch_before:0,black:None,noted:false})
@@ -76,15 +76,24 @@ mod child_lifecycle_probe{
     return Ok(())
    }
    if a.bake.state==3||e>900.{return Err(format!("native scenario {} stage {} failed, state {}",self.scenario,self.stage,a.bake.state))}
+   if self.scenario=="seed"{
+    match self.stage{
+     0 if self.ready(a,0)=>{if launches()!=1||a.pet.qa_child_pool().0==0{return Err("authentic black seed did not use exactly one actual child".into())}self.scale=a.bake.scale;self.black=Some(stamp(&path(0,self.scale)?)?);self.row(a,"seed_black_child_exited")?;self.mark();self.stage=1;}
+     1 if e>=3.=>{self.verify_black()?;if launches()!=1||childpid()!=0{return Err("seed child not terminal".into())}self.row(a,"seed_black_complete")?;a.quit=true;}
+     _=>{}
+    }return Ok(())
+   }
    if self.scenario=="rapid"{
+    if self.stage==3&&launches()>2{return Err("unexpected extra child launch while switching to Orange".into())}
+    if matches!(self.stage,2|3|4)&&e>120.{return Err(format!("rapid actual next child/target never reached expected stage {}",self.stage))}
     match self.stage{
      0 if self.ready(a,0)=>{
       if launches()!=0{return Err("rapid fixture black preseed was not warm".into())}
       self.scale=a.bake.scale;self.black=Some(stamp(&path(0,self.scale)?)?);self.row(a,"rapid_initial_black_warm")?;self.open(a)?;self.stage=1;
      }
      1 if e>=3.=>{self.click(a,13,"rapid_click_devon")?;self.stage=2;}
-     2 if self.actively_baking(a,13)=>{if self.first_pid==0{self.first_pid=childpid();self.row(a,"devon_active_before_cancel")?;self.mark();}else if e>=0.8{self.click(a,1,"rapid_click_orange")?;self.noted=false;self.stage=3;}}
-     3 if self.actively_baking(a,1)=>{if childpid()==self.first_pid||launches()!=2{return Err("expected second distinct actual child after cancelling Devon".into())}if !self.noted{self.noted=true;self.row(a,"orange_active_before_cancel")?;self.mark();}else if e>=0.8{self.click(a,0,"rapid_click_black")?;self.stage=4;}}
+     2 if self.actively_baking(a,13)=>{if launches()!=1{return Err("Devon did not use exactly one actual child".into())}if self.first_pid==0{self.first_pid=childpid();self.row(a,"devon_active_before_cancel")?;self.mark();}else if e>=0.8{self.click(a,1,"rapid_click_orange")?;self.noted=false;self.stage=3;}}
+     3 if self.actively_baking(a,1)&&launches()==2&&childpid()!=self.first_pid=>{if !self.noted{self.noted=true;self.row(a,"orange_active_before_cancel")?;self.mark();}else if e>=0.8{self.click(a,0,"rapid_click_black")?;self.stage=4;}}
      4 if self.ready(a,0)=>{
       self.verify_scale(a)?;self.verify_black()?;if launches()!=2||path(13,self.scale)?.exists()||path(1,self.scale)?.exists(){return Err("cancelled cold target published or warm black relaunched".into())}
       self.row(a,"rapid_final_black_warm_no_stale_publication")?;self.close()?;self.stage=5;
@@ -92,6 +101,13 @@ mod child_lifecycle_probe{
      5 if self.closed(a)=>{self.row(a,"rapid_closed")?;self.mark();self.stage=6;}
      5 if e>15.=>return Err("rapid settings did not close".into()),
      6 if e>=30.=>{self.verify_black()?;if childpid()!=0||launches()!=2||path(13,self.scale)?.exists()||path(1,self.scale)?.exists(){return Err("late stale publish or relaunch after rapid cancellation".into())}
+      let selected=path(0,self.scale)?;
+      let parent=selected.parent().ok_or("QA missing cache root")?;
+      let prefix=format!("staging-{}-",std::process::id());
+      for item in std::fs::read_dir(parent).map_err(|e|e.to_string())?{
+       let item=item.map_err(|e|e.to_string())?;let n=item.file_name();let n=n.to_string_lossy();
+       if n.starts_with(&prefix)&&n.ends_with(".tmp"){return Err("cancelled child staging file still exists after 30s".into())}
+      }
       self.row(a,"rapid_after_30s_no_stale_publication")?;a.quit=true;}
      _=>{}
     }

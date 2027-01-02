@@ -1,5 +1,5 @@
 param([Parameter(Mandatory=$true)][string]$Exe,[Parameter(Mandatory=$true)][string]$Out,
- [Parameter(Mandatory=$true)][ValidateSet('normal','rapid','crash','denied','parentkill')][string]$Scenario,
+ [Parameter(Mandatory=$true)][ValidateSet('normal','rapid','crash','denied','parentkill','seed')][string]$Scenario,
  [string]$SeedLocalAppData='')
 $ErrorActionPreference='Stop'
 $Out=(New-Item -Type Directory -Force $Out).FullName
@@ -110,11 +110,12 @@ try{
   elseif($r.kind -in 'exit','cancel_reaped'){if(!$active.Remove([int]$r.child_pid)){throw 'terminal event without launch'}}
   elseif($r.kind -eq 'reap_failed'){throw 'parent could not confirm child reaping'}
  }
- $expected=switch($Scenario){ 'normal'{2};'rapid'{2};'crash'{1};'denied'{0};'parentkill'{1} }
+ $expected=switch($Scenario){ 'normal'{2};'rapid'{2};'crash'{1};'denied'{0};'parentkill'{1};'seed'{1} }
  if($launched.Count -ne $expected){throw "expected $expected actual successful launches; got $($launched.Count)"}
  if($observed.Count -ne $expected){throw 'not all launched child PIDs observed live in external sampler'}
  if($Scenario -ne 'parentkill' -and $active.Count -ne 0){throw 'missing verified terminal child event'}
  if($Scenario -eq 'normal' -and @($done|Where-Object {$_.kind -eq 'exit' -and $_.code -eq '0'}).Count -ne 2){throw 'normal children did not both exit success'}
+ if($Scenario -eq 'seed' -and @($done|Where-Object {$_.kind -eq 'exit' -and $_.code -eq '0'}).Count -ne 1){throw 'authentic seed child did not exit success'}
  if($Scenario -eq 'rapid' -and @($done|Where-Object {$_.kind -eq 'cancel_reaped'}).Count -ne 2){throw 'rapid scenario did not reap both cancelled children'}
  if($Scenario -eq 'denied' -and @($events|Where-Object {$_.kind -eq 'injected_access_denied'}).Count -ne 1){throw 'injection missing'}
  if($Scenario -in 'crash','parentkill' -and !$fired){throw 'external force-kill was not executed'}
@@ -139,6 +140,7 @@ try{
    if($r.Count -ne 1 -or $r[0].active_child_pid -ne '0'){throw "missing/incomplete $phase"}
   }
  }
+ if($Scenario -eq 'seed' -and @($rows|Where-Object {$_.phase -eq 'seed_black_complete'}).Count -ne 1){throw 'authentic seed did not finish'}
  if($Scenario -eq 'rapid' -and @($rows|Where-Object {$_.phase -eq 'rapid_after_30s_no_stale_publication'}).Count -ne 1){throw 'rapid stability tail not observed'}
  if($Scenario -in 'crash','denied' -and @($rows|Where-Object {$_.phase -eq 'failure_after_30s_no_retry'}).Count -ne 1){throw 'failure stable fallback tail not observed'}
 }finally{
