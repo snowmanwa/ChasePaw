@@ -80,6 +80,8 @@ function Geometry-Record($h,[double]$scaleOverride=0){
   $inside=$g[2] -ge $g[6]-1 -and $g[3] -ge $g[7]-1 -and $g[4] -le $g[8]+1 -and $g[5] -le $g[9]+1
   return [pscustomobject]@{client_rect_pixels=@($g[0],$g[1]);outer_rect=@($g[2],$g[3],$g[4],$g[5]);monitor_work_area=@($g[6],$g[7],$g[8],$g[9]);host_GetDpiForWindow=$g[10];effective_scale=$scale;minimum_layout_can_fit=$fitsMin;outer_inside_work_area=$inside}
 }
+$env:LOCALAPPDATA=Join-Path $env:RUNNER_TEMP "ChasePaw-Slint-Stage3-Isolated"
+New-Item -ItemType Directory -Force $env:LOCALAPPDATA | Out-Null
 $results=@()
 for($i=1;$i -le 5;$i++){
   $sw=[Diagnostics.Stopwatch]::StartNew()
@@ -147,7 +149,7 @@ try {
       $qh=Wait-VisibleWindow $q 12000
       $geom=if($qh -ne [IntPtr]::Zero){Geometry-Record $qh ([double]$scale)}else{$null}
       [ordered]@{slint_scale_override=$scale;host_geometry=$geom;meaning='Renderer-scale override. This is not a physical monitor DPI change; fixed readback canvas intentionally may exceed physical work area.';motion_mode=$motion}|ConvertTo-Json -Depth 8|Set-Content -Encoding utf8 (Join-Path $scene 'dpi-manifest.json')
-      if(!$q.WaitForExit(90000)){Stop-Process -Id $q.Id -Force; $failed=$true;Write-Warning "Scene $scale timed out";continue}
+      if(!$q.WaitForExit(150000)){Stop-Process -Id $q.Id -Force; $failed=$true;Write-Warning "Scene $scale timed out";continue}
       if(Test-Path (Join-Path $scene 'probe.txt')){Get-Content (Join-Path $scene 'probe.txt')}
       if($q.ExitCode -ne 0 -or !$geom){$failed=$true;Write-Warning "Scene $($motion) $($scale): exit $($q.ExitCode)"}
     }

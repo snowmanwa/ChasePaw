@@ -1,7 +1,7 @@
 import { Slider, ScrollView, AboutSlint, Palette } from "std-widgets.slint";
 import { Tokens } from "tokens.slint";
 struct Art { name: string, key: string, img: image }
-global InteractionGate { in-out property <bool> theme-confirm: false; }
+global InteractionGate { in-out property <bool> theme-confirm: false; in-out property <bool> cache-confirm: false; in-out property <bool> offline-confirm: false; out property <bool> active: theme-confirm || cache-confirm || offline-confirm; }
 component Caption inherits Text {
     color: Tokens.secondary-text; font-size: Tokens.font-caption; wrap: word-wrap;
 }
@@ -14,7 +14,7 @@ component Action inherits FocusScope {
     in property <bool> emphasized;
     in property <bool> allowed: true;
     in property <bool> modal-action: false;
-    private property <bool> usable: root.allowed && (!InteractionGate.theme-confirm || root.modal-action);
+    private property <bool> usable: root.allowed && (!InteractionGate.active || root.modal-action);
     callback invoked();
     callback focus-observed();
     accessible-role: button; accessible-label: root.label;
@@ -44,12 +44,13 @@ component Tile inherits FocusScope {
     in property <image> art;
     in property <length> art-size: 72px;
     in property <bool> selected;
+    in property <bool> allowed: true;
     callback invoked();
-    enabled: !InteractionGate.theme-confirm;
+    enabled: root.allowed && !InteractionGate.active;
     accessible-role: button; accessible-label: root.title;
     focus-gained(reason) => { if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); } }
     key-pressed(event) => {
-        if (!InteractionGate.theme-confirm && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
+        if (root.allowed && !InteractionGate.active && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
         return reject;
     }
     Rectangle {
@@ -74,7 +75,7 @@ component Tile inherits FocusScope {
             background: Tokens.accent; border-radius: 10px;
             Text { text: "✓"; color: Tokens.on-accent; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         }
-        mouse := TouchArea { enabled: !InteractionGate.theme-confirm; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+        mouse := TouchArea { enabled: root.allowed && !InteractionGate.active; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
     }
 }
 component SwitchRow inherits FocusScope {
@@ -82,7 +83,7 @@ component SwitchRow inherits FocusScope {
     in property <string> detail;
     in property <bool> checked;
     in property <bool> allowed: true;
-    private property <bool> usable: root.allowed && !InteractionGate.theme-confirm;
+    private property <bool> usable: root.allowed && !InteractionGate.active;
     in property <bool> compact: false;
     callback invoked();
     callback focus-observed();
@@ -171,12 +172,121 @@ component Card inherits Rectangle {
     }
     if root.subtitle != "" : Caption { x: Tokens.spacing-lg; y: 44px; width: parent.width - 2*Tokens.spacing-lg; height: 20px; text: root.subtitle; }
 }
+component MetricTile inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    in property <length> value-font: 21px;
+    background: Tokens.control; border-width: Tokens.border-hairline; border-color: Tokens.border; border-radius: Tokens.radius-tile;
+    Caption { x: 12px; y: 8px; height: 19px; width: parent.width - 24px; text: root.title; }
+    Text { x: 12px; y: 30px; height: parent.height - 36px; width: parent.width - 24px; text: root.value; color: Tokens.strong-text; font-size: root.value-font; font-weight: 600; wrap: word-wrap; vertical-alignment: center; }
+}
+component DynamicRow inherits Rectangle {
+    in property <string> title;
+    in property <string> value;
+    background: Tokens.control; border-width: Tokens.border-hairline; border-color: Tokens.border; border-radius: Tokens.radius-control;
+    Caption { x: 11px; y: 7px; width: parent.width - 22px; height: 19px; text: root.title; }
+    Label { x: 11px; y: 28px; width: parent.width - 22px; height: parent.height - 33px; text: root.value; font-size: 13px; wrap: word-wrap; vertical-alignment: top; color: Tokens.strong-text; }
+}
 export component SettingsWindow inherits Window {
-    title: "ChasePaw 设置 · 阶段二 / Slint";
+    title: root.tr("ChasePaw 设置 · 阶段三 / Slint","ChasePaw Settings · Stage 3 / Slint");
     min-width: 820px; min-height: 500px;
     preferred-width: 1120px; preferred-height: 720px;
     default-font-family: "Microsoft YaHei UI"; default-font-size: Tokens.font-body;
     background: Tokens.base;
+    // Stage 3 configuration / runtime bridge. All test-only simulation is explicit.
+    in-out property <bool> demo-mode: true;
+    in-out property <bool> config-editable: true;
+    in-out property <bool> offline-available: false;
+    in-out property <bool> show-offline-confirm <=> InteractionGate.offline-confirm;
+    in-out property <bool> core-connected: false;
+    in-out property <bool> bridge-pending: false;
+    in-out property <bool> cache-operation-active: false;
+    in-out property <bool> startup-known: false;
+    in-out property <string> bridge-status: "未连接核心";
+    in-out property <string> bridge-theme-status: "实际系统状态未知";
+    in-out property <int> rate-mode: 0;
+    in-out property <int> cache-mode: 0;
+    in-out property <bool> start-at-login: false;
+    in-out property <bool> updates: true;
+    in-out property <bool> english: false;
+    in-out property <bool> applied-english: false;
+    in-out property <bool> show-cache-confirm <=> InteractionGate.cache-confirm;
+    in-out property <string> metric-fps: "—";
+    in-out property <string> metric-private: "—";
+    in-out property <string> metric-working-set: "—";
+    in-out property <string> metric-frame-p95: "—";
+    in-out property <string> metric-frame-max: "—";
+    in-out property <string> metric-render-mode: "—";
+    in-out property <string> metric-runtime-status: "—";
+    in-out property <string> metric-cache-index: "—";
+    in-out property <string> metric-cache-overview: "—";
+    in-out property <string> metric-cache-cleanup: "—";
+    in-out property <image> native-preview;
+    in-out property <bool> native-preview-ready: false;
+    in-out property <string> native-preview-status: "正在生成高清预览…";
+    in-out property <float> native-preview-side-dip: 0.0;
+    in-out property <float> native-preview-x-dip: 0.0;
+    in-out property <float> native-preview-y-dip: 0.0;
+    in-out property <int> native-preview-px: 0;
+    in-out property <int> native-preview-generation: 0;
+    in-out property <int> native-preview-render-count: 0;
+    in-out property <int> native-preview-coat: -1;
+    in-out property <float> native-preview-scale: 1.0;
+    out property <float> preview-side-dip: min(stage.width - 18px, stage.height - 52px) / 1px * (root.pet-size == 55 ? 0.70 : root.pet-size == 116 ? 1.0 : 0.87);
+    out property <float> preview-x-dip: (stage.width / 1px - root.preview-side-dip)/2 - 7.0;
+    out property <float> preview-y-dip: (stage.height / 1px - root.preview-side-dip)/2 + 10.0;
+    out property <float> preview-absolute-x-dip: (left.x+stage.x)/1px + root.preview-x-dip;
+    out property <float> preview-absolute-y-dip: (left.y+stage.y)/1px + root.preview-y-dip;
+    out property <bool> editable-now: root.config-editable && !root.bridge-pending;
+    out property <bool> runtime-editable: root.core-connected && !root.bridge-pending;
+    private property <length> performance-scroll: 0px;
+    callback request-offline-edit();
+    callback request-live(int, int);
+    callback request-apply();
+    callback request-theme(int);
+    callback request-reset();
+    callback request-cache-cleanup();
+    callback request-preview-action(int);
+    callback refresh-runtime();
+    callback refresh-native-preview();
+    changed pet-index => { root.refresh-native-preview(); }
+    changed pet-size => { root.refresh-native-preview(); }
+    changed preview-side-dip => { root.refresh-native-preview(); }
+    Timer { interval: 1000ms; running: !root.demo-mode && root.core-connected && root.page==3; triggered => { root.refresh-runtime(); } }
+    pure function tr(zh: string, en: string) -> string { return root.applied-english ? en : zh; }
+    function change-live(kind: int, value: int) {
+        if root.editable-now {
+            if root.demo-mode {
+                if kind==1 { root.pet-index=value; root.status-line=root.tr("已切换演示动物","Demo animal selected"); }
+                if kind==2 { root.pet-size=value; }
+                if kind==3 { root.pet-opacity=value; }
+                if kind==4 { root.pointer-mode=value; root.status-line=root.tr("已切换演示指针模式","Demo pointer mode selected"); }
+            } else { root.request-live(kind,value); }
+        }
+    }
+    function open-offline-confirm() {
+        root.show-offline-confirm=true;
+        theme-cancel.focus();
+    }
+    function close-offline-confirm(confirmed: bool) {
+        root.show-offline-confirm=false;
+        if confirmed { root.request-offline-edit(); }
+    }
+    function open-cache-confirm() {
+        root.show-cache-confirm=true;
+        theme-cancel.focus();
+    }
+    function close-cache-confirm(confirmed: bool) {
+        root.show-cache-confirm=false;
+        if confirmed {
+            if root.demo-mode { root.metric-cache-cleanup = root.tr("确认路径演示 · 未删除文件","Demo confirmation · no files deleted"); }
+            else { root.request-cache-cleanup(); }
+        }
+    }
+    function disable-theme() {
+        if root.demo-mode { root.theme-enabled=false; root.status-line = root.tr("模拟关闭主题 · 模式保持不变","Theme disabled in demo · mode unchanged"); }
+        else { root.request-theme(2); }
+    }
     in-out property <int> pet-index: 0; // Settings.coat, preferences line 1
     in-out property <int> pet-size: 78; // Settings.size, preferences line 2
     in-out property <float> pet-opacity: 100; // Settings.opacity, opacity=10..100
@@ -226,24 +336,24 @@ export component SettingsWindow inherits Window {
     private property <image> empty-image;
     out property <int> extra-mask: (root.pause-hotkey ? 1 : 0) + (root.hide-capture ? 2 : 0) + (root.cat-wand ? 4 : 0) + (root.pawprints ? 8 : 0) + (root.fun-actions ? 16 : 0) + (root.advanced-text-avoidance ? 32 : 0) + (root.contextual-drag ? 64 : 0);
     out property <int> tight-mask: (root.tight-follow ? 1 : 0) + (root.tight-sit ? 2 : 0) + (root.tight-prone ? 4 : 0) + (root.tight-wake ? 8 : 0) + (root.tight-rest ? 16 : 0) + (root.tight-dizzy ? 32 : 0) + (root.tight-board ? 64 : 0);
-    out property <int> draft-mask: root.extra-mask + 128*root.tight-mask + (root.adaptive-shapes ? 16384 : 0) + (root.enhanced ? 32768 : 0) + (root.auto-quiet ? 65536 : 0) + (root.sounds ? 131072 : 0);
+    out property <int> draft-mask: root.extra-mask + 128*root.tight-mask + (root.adaptive-shapes ? 16384 : 0) + (root.enhanced ? 32768 : 0) + (root.auto-quiet ? 65536 : 0) + (root.sounds ? 131072 : 0) + 262144*root.rate-mode + 1048576*root.cache-mode + (root.start-at-login ? 4194304 : 0) + (root.updates ? 8388608 : 0) + (root.english ? 16777216 : 0);
     in-out property <int> applied-mask: 0;
-    private property <bool> applied-sounds: true;
+    in-out property <bool> applied-sounds: true;
     out property <bool> draft-dirty: root.draft-mask != root.applied-mask;
     out property <bool> tight-available: root.pet-index == 0 || root.pet-index == 1 || (root.pet-index >= 12 && root.pet-index <= 14);
     out property <bool> theme-suspended: root.theme-enabled && (root.pointer-mode != 1 || root.preview-paused);
-    out property <string> theme-status: !root.theme-enabled ? "主题关闭 · 预览不会替换系统指针" : root.theme-suspended ? "模拟暂挂 · 仅正常运行且为「系统指针」时生效" : "模拟启用 · 17 款整套主题（系统未改动）";
+    out property <string> theme-status: !root.demo-mode ? root.bridge-theme-status : !root.theme-enabled ? root.tr("主题关闭 · 预览不会替换系统指针","Theme off · preview only") : root.theme-suspended ? root.tr("模拟暂挂 · 仅正常运行且为「系统指针」时生效","Demo suspended · active only in normal System mode") : root.tr("模拟启用 · 17 款整套主题（系统未改动）","Demo enabled · all 17 roles (no system change)");
     private property <length> pointer-panel-end: 150px + Math.ceil(17.0/root.pointer-cols)*88px + 98px;
     out property <int> pointer-cols: root.panel-width-dip >= 640 ? 6 : 4;
     out property <float> panel-width-dip: (viewport.visible-width - 9px)/1px;
     out property <float> pointer-card-height-dip: root.pointer-panel-end/1px;
-    private property <[string]> cursor-names: ["普通选择","链接选择","忙碌","后台运行","不可用","精确选择","文本选择","帮助选择","手写","备用选择","垂直调整","水平调整","斜向 ↖↘","斜向 ↗↙","移动","位置选择","人员选择"];
-    private property <[string]> explanation-titles: ["短按 · 单爪","双击 · 双爪","长按 · 握球 / 推球","绕圈 · 眩晕倒地","文字区域 · 淡化"];
-    private property <[string]> explanation-details: ["主键短按松开，触发单爪动作。","遵循 Windows 系统双击节奏，触发双爪。","长按或拖动主键时进入握球状态；松开结束，具体动作随宠物而异。","连续画圈达到识别条件后触发眩晕倒地，再逐渐恢复跟随。","识别系统 I 形文字指针后，透明度降至原设置约 32%；离开后恢复。不读取文字内容。"];
-    private property <[string]> extra-titles: ["暂停快捷键 Ctrl+Alt+P","录屏时隐藏宠物","弹性逗猫棒","真实落脚爪印","原创生活动作（黑猫 / 橘猫）","增强文字与候选框避让","情境拖拽识别"];
-    private property <[string]> extra-details: ["快捷键冲突会在正式版报告。本窗口不注册快捷键。","适用 Windows 10 2004 及以上支持的捕获接口，不能阻止所有录屏或相机。","仅「系统指针」模式、主题关闭时显示；不移动点击位置。","黑猫实验：只在真实步态落脚点生成爪印，数量和寿命有界。","蓄力扑、舔爪洗脸、追尾、贴墙伸懒腰；其他宠物保持原动作。","增强文字与候选窗口避让，不读取文字、键盘或剪贴板。","区分可识别拖拽情境，无法确定时保留普通行为。"];
+    private property <[string]> cursor-names: [root.tr("普通选择","Normal"),root.tr("链接选择","Link"),root.tr("忙碌","Busy"),root.tr("后台运行","Background"),root.tr("不可用","Unavailable"),root.tr("精确选择","Precision"),root.tr("文本选择","Text"),root.tr("帮助选择","Help"),root.tr("手写","Handwriting"),root.tr("备用选择","Alternate"),root.tr("垂直调整","Vertical"),root.tr("水平调整","Horizontal"),root.tr("斜向 ↖↘","Diagonal ↖↘"),root.tr("斜向 ↗↙","Diagonal ↗↙"),root.tr("移动","Move"),root.tr("位置选择","Location"),root.tr("人员选择","Person")];
+    private property <[string]> explanation-titles: [root.tr("短按 · 单爪","Short press · single paw"),root.tr("双击 · 双爪","Double-click · both paws"),root.tr("长按 · 握球 / 推球","Hold / drag · ball"),root.tr("绕圈 · 眩晕倒地","Circle gesture · dizzy"),root.tr("文字区域 · 淡化","Text-area fade")];
+    private property <[string]> explanation-details: [root.tr("主键短按松开，触发单爪动作。","A short primary-button release triggers one paw."),root.tr("遵循 Windows 系统双击节奏，触发双爪。","Both paws use Windows double-click timing."),root.tr("长按或拖动主键时进入握球状态；松开结束，具体动作随宠物而异。","Hold or drag the primary button to play with the ball; release ends it. Motion varies by pet."),root.tr("连续画圈达到识别条件后触发眩晕倒地，再逐渐恢复跟随。","A recognized continuous circle triggers dizzy motion, then following resumes."),root.tr("识别系统 I 形文字指针后，透明度降至原设置约 32%；离开后恢复。不读取文字内容。","With the I-beam recognized, opacity falls to about 32% of its set value and restores on exit. No text is read.")];
+    private property <[string]> extra-titles: [root.tr("暂停快捷键 Ctrl+Alt+P","Pause hotkey Ctrl+Alt+P"),root.tr("录屏时隐藏宠物","Exclude pet from supported capture"),root.tr("弹性逗猫棒","Elastic cat wand"),root.tr("真实落脚爪印","Gait contact pawprints"),root.tr("原创生活动作（黑猫 / 橘猫）","Original life actions (black / orange)"),root.tr("增强文字与候选框避让","Advanced text / candidate avoidance"),root.tr("情境拖拽识别","Context-sensitive dragging")];
+    private property <[string]> extra-details: [root.tr("快捷键冲突会在正式版报告。本窗口不注册快捷键。","The core reports hotkey conflicts. This window never registers the hotkey itself."),root.tr("适用 Windows 10 2004 及以上支持的捕获接口，不能阻止所有录屏或相机。","For supported capture APIs on Windows 10 2004 or newer, not all captures or cameras."),root.tr("仅「系统指针」模式、主题关闭时显示；不移动点击位置。","Only in System mode with theme off; does not change the click hotspot."),root.tr("黑猫实验：只在真实步态落脚点生成爪印，数量和寿命有界。","Black cat experiment: actual gait contacts, limited count and lifetime."),root.tr("蓄力扑、舔爪洗脸、追尾、贴墙伸懒腰；其他宠物保持原动作。","Pounce, groom, tail chase and wall stretch; other pets keep their motion."),root.tr("增强文字与候选窗口避让，不读取文字、键盘或剪贴板。","Text and candidate-window avoidance; no text, keys or clipboard are read."),root.tr("区分可识别拖拽情境，无法确定时保留普通行为。","Distinguish detectable drag contexts; unknown contexts retain normal behavior.")];
     private property <[bool]> extra-values: [root.pause-hotkey,root.hide-capture,root.cat-wand,root.pawprints,root.fun-actions,root.advanced-text-avoidance,root.contextual-drag];
-    private property <[string]> tight-titles: ["启用紧密跟随","坐姿后直接跟随","趴姿后直接跟随","睡醒后跳过伸展和慢追","停步后就近休息","眩晕转圈时继续跟随","三花德文加快下板"];
+    private property <[string]> tight-titles: [root.tr("启用紧密跟随","Tight follow"),root.tr("坐姿后直接跟随","Follow directly after sitting"),root.tr("趴姿后直接跟随","Follow directly after lying"),root.tr("睡醒后跳过伸展和慢追","Skip stretch and slow follow on wake"),root.tr("停步后就近休息","Rest nearby after stopping"),root.tr("眩晕转圈时继续跟随","Keep following while dizzy"),root.tr("三花德文加快下板","Devon leaves board faster")];
     private property <[bool]> tight-values: [root.tight-follow,root.tight-sit,root.tight-prone,root.tight-wake,root.tight-rest,root.tight-dizzy,root.tight-board];
     private property <length> appearance-scroll: 0px;
     private property <length> pointer-scroll: 0px;
@@ -275,14 +385,16 @@ export component SettingsWindow inherits Window {
         }
     }
     function set-page(i: int) {
-        if i != root.page && i >= 0 && i <= 2 {
+        if i != root.page && i >= 0 && i <= 3 {
             if root.page == 0 { root.appearance-scroll = viewport.content-y; }
             if root.page == 1 { root.pointer-scroll = viewport.content-y; }
             if root.page == 2 { root.interaction-scroll = viewport.content-y; }
+            if root.page == 3 { root.performance-scroll = viewport.content-y; }
             root.page = i;
-            viewport.content-y = max(-max(0px,viewport.content-height - viewport.visible-height), min(0px,i==0 ? root.appearance-scroll : i==1 ? root.pointer-scroll : root.interaction-scroll));
-            root.status-line = i==0 ? "外观预览 · 未连接桌宠" : i==1 ? "指针预览 · 未连接系统" : "互动草稿 · 未连接桌宠";
+            viewport.content-y = max(-max(0px,viewport.content-height - viewport.visible-height), min(0px,i==0 ? root.appearance-scroll : i==1 ? root.pointer-scroll : i==2 ? root.interaction-scroll : root.performance-scroll));
+            if root.demo-mode { root.status-line = i==0 ? root.tr("外观预览 · 未连接桌宠","Appearance preview · core disconnected") : i==1 ? root.tr("指针预览 · 未连接系统","Pointer preview · disconnected") : i==2 ? root.tr("互动草稿 · 未连接桌宠","Interaction draft · disconnected") : root.tr("性能 · 暂无核心数据","Performance · core data unavailable"); }
             root.refresh-cursor-art();
+            if i==3 && root.core-connected { root.refresh-runtime(); }
         }
     }
     function open-theme-confirm() {
@@ -292,40 +404,45 @@ export component SettingsWindow inherits Window {
     function close-theme-confirm(confirmed: bool) {
         root.show-theme-confirm = false;
         if confirmed {
-            root.theme-enabled = true;
-            root.status-line = "已确认模拟启用 · 不改系统";
+            if root.demo-mode { root.theme-enabled = true; root.status-line = root.tr("已确认模拟启用 · 不改系统","Confirmed demo · no system change"); }
+            else { root.request-theme(1); }
         }
     }
     function restore-theme-preview() {
-        root.theme-enabled = false; root.pointer-mode = 1;
-        root.status-line = "模拟恢复系统指针 · 未改系统";
+        if root.demo-mode { root.theme-enabled = false; root.pointer-mode = 1; root.status-line = root.tr("模拟恢复系统指针 · 未改系统","Demo system restore · no system change"); }
+        else { root.request-theme(3); }
     }
     function apply-preview() {
-        root.applied-mask = root.draft-mask; root.applied-sounds = root.sounds;
-        root.status-line = "已应用本窗口演示值 · 无系统写入";
+        if root.draft-dirty && root.editable-now {
+            if root.demo-mode {
+                root.applied-mask = root.draft-mask; root.applied-sounds = root.sounds; root.applied-english = root.english;
+                root.status-line = root.tr("已应用本窗口演示值 · 无系统写入","Applied demo values · no system writes");
+            } else { root.request-apply(); }
+        }
     }
     private property <length> left-w: root.width < 940px ? 218px : 264px;
-    private property <[string]> tabs: ["外观", "指针", "互动", "性能"];
+    private property <[string]> tabs: [root.tr("外观","Appearance"), root.tr("指针","Pointer"), root.tr("互动","Interaction"), root.tr("性能","Performance")];
     private property <[Art]> pets: [
-        { name: "黑猫", key: "black", img: @image-url("../assets/pet-00.png") },
-        { name: "橘猫", key: "orange", img: @image-url("../assets/pet-01.png") },
-        { name: "三花猫", key: "calico", img: @image-url("../assets/pet-02.png") },
-        { name: "金渐层", key: "golden", img: @image-url("../assets/pet-03.png") },
-        { name: "熊喵喵", key: "panda", img: @image-url("../assets/pet-04.png") },
-        { name: "耄耋", key: "maodie", img: @image-url("../assets/pet-05.png") },
-        { name: "小狗", key: "dog", img: @image-url("../assets/pet-06.png") },
-        { name: "巴哥犬", key: "pug", img: @image-url("../assets/pet-07.png") },
-        { name: "腊肠犬", key: "dachshund", img: @image-url("../assets/pet-08.png") },
-        { name: "金毛", key: "retriever", img: @image-url("../assets/pet-09.png") },
-        { name: "金丝熊", key: "hamster", img: @image-url("../assets/pet-10.png") },
-        { name: "灰兔", key: "rabbit", img: @image-url("../assets/pet-11.png") },
-        { name: "银渐层", key: "silver", img: @image-url("../assets/pet-12.png") },
-        { name: "三花德文", key: "devon", img: @image-url("../assets/pet-13.png") },
-        { name: "蓝灰英长", key: "longhair", img: @image-url("../assets/pet-14.png") },
+        { name: root.tr("黑猫","Black cat"), key: "black", img: @image-url("../assets/pet-00.png") },
+        { name: root.tr("橘猫","Orange cat"), key: "orange", img: @image-url("../assets/pet-01.png") },
+        { name: root.tr("三花猫","Calico"), key: "calico", img: @image-url("../assets/pet-02.png") },
+        { name: root.tr("金渐层","Golden shaded"), key: "golden", img: @image-url("../assets/pet-03.png") },
+        { name: root.tr("熊喵喵","Panda cat"), key: "panda", img: @image-url("../assets/pet-04.png") },
+        { name: root.tr("耄耋","Maodie"), key: "maodie", img: @image-url("../assets/pet-05.png") },
+        { name: root.tr("小狗","Brown dog"), key: "dog", img: @image-url("../assets/pet-06.png") },
+        { name: root.tr("巴哥犬","Pug"), key: "pug", img: @image-url("../assets/pet-07.png") },
+        { name: root.tr("腊肠犬","Dachshund"), key: "dachshund", img: @image-url("../assets/pet-08.png") },
+        { name: root.tr("金毛","Retriever"), key: "retriever", img: @image-url("../assets/pet-09.png") },
+        { name: root.tr("金丝熊","Hamster"), key: "hamster", img: @image-url("../assets/pet-10.png") },
+        { name: root.tr("灰兔","Gray rabbit"), key: "rabbit", img: @image-url("../assets/pet-11.png") },
+        { name: root.tr("银渐层","Silver shaded"), key: "silver", img: @image-url("../assets/pet-12.png") },
+        { name: root.tr("三花德文","Devon Rex"), key: "devon", img: @image-url("../assets/pet-13.png") },
+        { name: root.tr("蓝灰英长","Blue-gray longhair"), key: "longhair", img: @image-url("../assets/pet-14.png") },
     ];
     changed dark-mode => { Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light; }
     init => { Palette.color-scheme = ColorScheme.dark; root.applied-mask = root.draft-mask; }
     function reset-preview() {
+        if !root.demo-mode { root.request-reset(); } else {
         root.pet-index = 0; root.pet-size = 78; root.pet-opacity = 100; root.dark-mode = true;
         root.pointer-mode = 1; root.theme-enabled = false; root.adaptive-shapes = true;
         root.enhanced = false; root.auto-quiet = true; root.sounds = true;
@@ -333,43 +450,51 @@ export component SettingsWindow inherits Window {
         root.pawprints = false; root.fun-actions = false; root.advanced-text-avoidance = false; root.contextual-drag = false;
         root.tight-follow = false; root.tight-sit = true; root.tight-prone = true; root.tight-wake = true;
         root.tight-rest = false; root.tight-dizzy = false; root.tight-board = false;
-        root.status-line = "已恢复本窗口默认值 · 草稿待应用";
+        root.rate-mode=0; root.cache-mode=0; root.start-at-login=false; root.updates=true; root.english=false;
+        root.status-line = root.tr("已恢复本窗口默认值 · 草稿待应用","Defaults restored for this demo · draft pending");
+        }
     }
     Rectangle {
         x: 0px; y: 0px; width: parent.width; height: 72px; background: Tokens.base;
         Image { x: 12px; y: 16px; width: 34px; height: 34px; source: root.pets[0].img; }
         Text { x: 48px; y: 15px; height: 24px; text: "ChasePaw"; color: Tokens.strong-text; font-size: 17px; font-weight: 700; }
-        Caption { x: 48px; y: 39px; width: 120px; height: 16px; text: "设置 · 原型 2"; font-size: 11px; }
+        Caption { x: 48px; y: 39px; width: 120px; height: 16px; text: root.tr("设置 · 原型 3","Settings · Stage 3"); font-size: 11px; }
         Rectangle {
             x: (parent.width - self.width)/2; y: 13px; height: 46px; width: min(560px,parent.width - 350px);
             background: Tokens.base-soft; border-radius: Tokens.radius-card;
             for name[i] in root.tabs : NavTab {
                 x: i * parent.width / 4 + 4px; y: 4px; width: parent.width / 4 - 8px; height: 38px;
-                title: name; selected: i==root.page; locked: i==3; allowed: i<=2 && !root.show-theme-confirm;
+                title: name; selected: i==root.page; locked: false; allowed: !InteractionGate.active;
                 invoked => { root.set-page(i); }
             }
+        }
+        if !root.demo-mode && !root.core-connected : Action {
+            x: parent.width - 158px; y: 17px; width: 144px; height: 38px;
+            label: root.config-editable ? root.tr("离线编辑已启用","Offline editing enabled") : root.offline-available ? root.tr("开启离线编辑","Enable offline edits") : root.tr("当前只读","Read-only");
+            allowed: root.offline-available && !root.config-editable && !root.bridge-pending;
+            invoked => { root.open-offline-confirm(); }
         }
         Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 36px; height: 1px; background: Tokens.border; }
     }
     left := Rectangle {
         x: 18px; y: 86px; width: root.left-w; height: root.height - 158px;
         background: Tokens.surface; border-color: Tokens.border; border-width: 1px; border-radius: Tokens.radius-card;
-        Label { x: 14px; y: 11px; width: parent.width - 28px; height: 24px; text: root.page == 1 ? "原始指针预览" : root.page == 2 ? "互动状态预览" : "实时选择预览"; font-weight: 600; color: Tokens.strong-text; }
+        Label { x: 14px; y: 11px; width: parent.width - 28px; height: 24px; text: root.page == 1 ? root.tr("原始指针预览","Original pointer preview") : root.page == 2 ? root.tr("互动状态预览","Interaction preview") : root.tr("原生高清选择预览","Native selection preview"); font-weight: 600; color: Tokens.strong-text; }
         stage := Rectangle {
             x: 12px; y: 43px; width: parent.width - 24px; height: max(155px, parent.height - 192px);
             background: @linear-gradient(155deg, Tokens.stage-top, Tokens.stage-bottom);
             border-width: 1px; border-color: Tokens.border; border-radius: Tokens.radius-tile;
             Rectangle {
                 x: 10px; y: 10px; width: 80px; height: 23px; border-radius: 11px; background: Tokens.chip-bg;
-                Text { text: root.preview-paused ? "预览暂停" : "即时更新"; font-size: 11px; color: Tokens.chip-text; vertical-alignment: center; horizontal-alignment: center; }
+                Text { text: root.preview-paused ? root.tr("预览暂停","Paused") : root.tr("按需更新","On-demand"); font-size: 11px; color: Tokens.chip-text; vertical-alignment: center; horizontal-alignment: center; }
             }
             Image {
-                source: root.pets[root.pet-index].img;
-                width: min(parent.width - 18px, parent.height - 52px) * (root.pet-size == 55 ? 0.70 : root.pet-size == 116 ? 1.0 : 0.87);
+                source: root.native-preview-ready ? root.native-preview : root.pets[root.pet-index].img;
+                width: root.native-preview-ready ? root.native-preview-side-dip*1px : min(64px,stage.width - 18px);
                 height: self.width;
-                x: (parent.width - self.width)/2 - 7px; y: (parent.height - self.height)/2 + 10px;
+                x: root.native-preview-ready ? root.native-preview-x-dip*1px : (parent.width - self.width)/2 - 7px;
+                y: root.native-preview-ready ? root.native-preview-y-dip*1px : (parent.height - self.height)/2 + 10px;
                 opacity: root.pet-opacity / 100; image-fit: contain; image-rendering: smooth;
-                animate width, height, x, y { duration: Tokens.select-duration; easing: ease-out; }
                 animate opacity { duration: Tokens.hover-duration; }
             }
             Image {
@@ -377,115 +502,172 @@ export component SettingsWindow inherits Window {
                 width: root.page==1 ? root.cursor-size*1px : 46px; height: self.width;
                 x: parent.width - self.width - 12px; y: 44px; image-fit: contain; image-rendering: smooth;
             }
-            Caption { x: 10px; y: parent.height - 26px; width: parent.width - 20px; height: 18px; text: root.page==1 ? "原矢量直接栅格 · 仅预览" : "项目原始 Sit 渲染帧"; horizontal-alignment: center; }
+            Caption { x: 10px; y: parent.height - 26px; width: parent.width - 20px; height: 18px; text: root.native-preview-ready ? root.tr("原生高清预览 · \{root.native-preview-px}px","Native high-res · \{root.native-preview-px}px") : root.native-preview-status; horizontal-alignment: center; }
         }
         Text { x: 14px; y: stage.y+stage.height+13px; width: parent.width - 28px; height: 26px; text: root.page==1 ? root.cursor-names[root.pointer-role] : root.pets[root.pet-index].name; font-size: 18px; font-weight: 600; color: Tokens.strong-text; horizontal-alignment: center; }
-        Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width - 28px; height: 20px; text: root.page==1 ? "\{root.cursor-size} DIP · \{root.cursor-raster-px}px" : (root.pet-size==55 ? "小" : root.pet-size==78 ? "中" : "大")+" · 透明度 \{Math.round(root.pet-opacity)}%"; horizontal-alignment: center; }
+        Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width - 28px; height: 20px; text: root.page==1 ? "\{root.cursor-size} DIP · \{root.cursor-raster-px}px" : (root.pet-size==55 ? root.tr("小","Small") : root.pet-size==78 ? root.tr("中","Medium") : root.tr("大","Large"))+root.tr(" · 透明度 \{Math.round(root.pet-opacity)}%"," · Opacity \{Math.round(root.pet-opacity)}%"); horizontal-alignment: center; }
         if root.page != 2 : Rectangle { x: 16px; y: stage.y+stage.height+68px; width: parent.width - 32px; height: 1px; background: Tokens.border; }
         if root.page == 2 : Action { x: 12px; y: stage.y+stage.height+65px; width: (parent.width - 30px)/2; height: 30px;
-            label: "试听（演示）"; allowed: root.sounds && root.applied-sounds && !root.preview-paused;
-            invoked => { root.status-line = "试听仅示意 · 未播放实际音效"; }
+            label: root.demo-mode ? root.tr("试听（演示）","Sound demo") : root.tr("试听音效","Test sound"); allowed: root.sounds && root.applied-sounds && !root.preview-paused && (root.demo-mode || root.runtime-editable);
+            invoked => { if root.demo-mode { root.status-line = root.tr("试听仅示意 · 未播放实际音效","Sound demonstration only · no playback"); } else { root.request-preview-action(1); } }
         }
         if root.page == 2 : Action { x: (parent.width+6px)/2; y: stage.y+stage.height+65px; width: (parent.width - 30px)/2; height: 30px;
-            label: root.preview-paused ? "继续预览" : "暂停预览"; invoked => { root.preview-paused = !root.preview-paused; root.status-line = root.preview-paused ? "模拟暂停" : "模拟继续"; }
+            label: root.preview-paused ? root.tr("继续","Resume") : root.tr("暂停","Pause"); allowed: root.demo-mode || root.runtime-editable;
+            invoked => { if root.demo-mode { root.preview-paused = !root.preview-paused; root.status-line = root.preview-paused ? root.tr("模拟暂停","Demo pause") : root.tr("模拟继续","Demo resume"); } else { root.request-preview-action(2); } }
         }
         Caption { x: 16px; y: stage.y+stage.height+(root.page==2 ? 99px : 80px); width: parent.width - 32px; height: root.page==2 ? 21px : 38px; text: root.status-line; horizontal-alignment: center; }
-        Caption { x: 16px; y: parent.height - 24px; width: parent.width - 32px; height: 16px; text: "本地演示 · 不改系统"; horizontal-alignment: center; }
+        Caption { x: 16px; y: parent.height - 24px; width: parent.width - 32px; height: 16px; text: root.demo-mode ? root.tr("验收演示 · 不改系统","Demo only · no system writes") : root.core-connected ? root.tr("核心已连接","Core connected") : root.config-editable ? root.tr("离线配置 · 核心未连接","Offline settings · core disconnected") : root.tr("只读 · 核心未连接","Read-only · disconnected"); horizontal-alignment: center; }
     }
     viewport := ScrollView {
         x: root.left-w + 36px; y: 86px; width: root.width - self.x - 20px; height: root.height - 158px;
-        content-width: self.visible-width; content-height: root.page==0 ? 700px : root.page==1 ? root.pointer-panel-end+226px : 1542px;
+        content-width: self.visible-width; content-height: root.page==0 ? 700px : root.page==1 ? root.pointer-panel-end+226px : root.page==2 ? 1542px : 1256px;
         horizontal-scrollbar-policy: always-off; vertical-scrollbar-policy: as-needed;
         if root.page==0 : Rectangle {
             x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 700px;
-            Card { x: 0px; y: 0px; width: parent.width; height: 410px; title: "动物伙伴 · 15 款"; subtitle: "选择动物，左侧立即更新预览";
+            Card { x: 0px; y: 0px; width: parent.width; height: 410px; title: root.tr("动物伙伴 · 15 款","Animal companions · 15"); subtitle: root.tr("选择动物，左侧立即更新预览","Select an animal to update the live preview");
                 for pet[i] in root.pets : Tile {
                     x: 14px+Math.mod(i,5)*((parent.width - 72px)/5+11px);
                     y: 76px+Math.floor(i/5)*106px;
                     width: (parent.width - 72px)/5; height: 98px;
-                    title: pet.name; art: pet.img; selected: i == root.pet-index;
-                    invoked => { root.pet-index = i; root.status-line = "已切换演示动物"; }
+                    title: pet.name; art: pet.img; selected: i == root.pet-index; allowed: root.editable-now;
+                    invoked => { root.change-live(1,i); }
                 }
-                Caption { x: 16px; y: 388px; width: parent.width - 32px; text: "15 款原项目渲染素材，未新增图标或宠物资源。"; font-size: 11px; }
+                Caption { x: 16px; y: 388px; width: parent.width - 32px; text: root.tr("15 款原项目渲染素材，未新增图标或宠物资源。","15 original project animals · no replacement artwork."); font-size: 11px; }
             }
-            Card { x: 0px; y: 424px; width: parent.width; height: 260px; title: "显示设置"; subtitle: "大小、透明度和界面主题";
-                Label { x: 16px; y: 76px; width: 94px; height: 36px; text: "宠物尺寸"; }
+            Card { x: 0px; y: 424px; width: parent.width; height: 260px; title: root.tr("显示设置","Display settings"); subtitle: root.tr("大小、透明度和界面主题","Size, opacity and appearance");
+                Label { x: 16px; y: 76px; width: 94px; height: 36px; text: root.tr("宠物尺寸","Pet size"); }
                 for sz[i] in [55,78,116] : Action {
                     x: 120px+i*(parent.width - 136px)/3; y: 76px; width: (parent.width - 136px)/3 - 6px; height: 36px;
-                    label: sz==55 ? "小" : sz==78 ? "中" : "大"; selected: root.pet-size == sz; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.pet-size = sz; }
+                    label: sz==55 ? root.tr("小","Small") : sz==78 ? root.tr("中","Medium") : root.tr("大","Large"); selected: root.pet-size == sz; allowed: root.editable-now; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.change-live(2,sz); }
                 }
-                Label { x: 16px; y: 128px; width: 94px; height: 34px; text: "透明度"; }
-                Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; }
+                Label { x: 16px; y: 128px; width: 94px; height: 34px; text: root.tr("透明度","Opacity"); }
+                Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; enabled: root.editable-now; released(v) => { if !root.demo-mode { root.request-live(3,Math.round(v)); } } }
                 Label { x: parent.width - 64px; y: 128px; width: 58px; height: 34px; text: "\{Math.round(root.pet-opacity)}%"; }
-                Label { x: 16px; y: 182px; width: 94px; height: 36px; text: "界面主题"; }
-                Action { x: 120px; y: 182px; width: (parent.width - 142px)/2; height: 36px; label: "浅色预览"; selected: !root.dark-mode; invoked => { root.dark-mode = false; } }
-                Action { x: 126px+(parent.width - 142px)/2; y: 182px; width: (parent.width - 142px)/2; height: 36px; label: "深色预览"; selected: root.dark-mode; invoked => { root.dark-mode = true; } }
-                Caption { x: 16px; y: 235px; width: parent.width - 32px; text: "生产版界面跟随 Windows；这里的主题切换仅用于视觉验收。"; font-size: 11px; }
+                Label { x: 16px; y: 182px; width: 94px; height: 36px; text: root.tr("界面主题","Appearance"); }
+                Action { x: 120px; y: 182px; width: (parent.width - 142px)/2; height: 36px; label: root.tr("浅色预览","Light preview"); selected: !root.dark-mode; invoked => { root.dark-mode = false; } }
+                Action { x: 126px+(parent.width - 142px)/2; y: 182px; width: (parent.width - 142px)/2; height: 36px; label: root.tr("深色预览","Dark preview"); selected: root.dark-mode; invoked => { root.dark-mode = true; } }
+                Caption { x: 16px; y: 235px; width: parent.width - 32px; text: root.tr("生产版界面跟随 Windows；这里的主题切换仅用于视觉验收。","Production follows Windows; this switch is a local visual override."); font-size: 11px; }
             }
         }
         if root.page==1 : Rectangle {
             width: viewport.visible-width - 9px; height: root.pointer-panel-end + 226px; x: 0px; y: 0px;
-            Card { x: 0px; y: 0px; width: parent.width; height: root.pointer-panel-end; title: "主题指针套装 · 17 种"; subtitle: "角色点选只更新左侧预览。主题开关应用整套（模拟）。";
-                SwitchRow { x: 14px; y: 70px; width: parent.width - 211px; height: 42px; title: "使用 ChasePaw 指针主题"; checked: root.theme-enabled; allowed: !root.show-theme-confirm;
-                    invoked => { if root.theme-enabled { root.theme-enabled = false; root.status-line = "模拟关闭主题 · 模式保持不变"; } else { root.open-theme-confirm(); } }
+            Card { x: 0px; y: 0px; width: parent.width; height: root.pointer-panel-end; title: root.tr("主题指针套装 · 17 种","Pointer theme · 17 roles"); subtitle: root.demo-mode ? root.tr("角色点选仅预览。主题开关应用整套（模拟）。","Preview only. Theme acts on the full set (demo).") : root.tr("角色点选仅预览。启用主题需核心完成整套替换。","Roles are preview only. Enabling the theme requires the core.");
+                SwitchRow { x: 14px; y: 70px; width: parent.width - 211px; height: 42px; title: root.tr("使用 ChasePaw 指针主题","Use ChasePaw pointer theme"); checked: root.theme-enabled; allowed: (root.demo-mode || root.runtime-editable) && !InteractionGate.active;
+                    invoked => { if root.theme-enabled { root.disable-theme(); } else { root.open-theme-confirm(); } }
                 }
-                Action { x: parent.width - 184px; y: 70px; width: 170px; height: 42px; label: "一键恢复系统指针"; allowed: !root.show-theme-confirm; invoked => { root.restore-theme-preview(); } }
-                Caption { x: 16px; y: 118px; width: parent.width - 32px; height: 26px; text: root.theme-status; color: root.theme-enabled && !root.theme-suspended ? Tokens.chip-text : Tokens.secondary-text; }
+                Action { x: parent.width - 184px; y: 70px; width: 170px; height: 42px; label: root.tr("一键恢复系统指针","Restore system pointer"); allowed: (root.demo-mode || root.runtime-editable) && !InteractionGate.active; invoked => { root.restore-theme-preview(); } }
+                Caption { x: 16px; y: 118px; width: parent.width - 32px; height: 26px; text: root.theme-status; color: root.demo-mode && root.theme-enabled && !root.theme-suspended ? Tokens.chip-text : Tokens.secondary-text; }
                 for name[i] in root.cursor-names : Tile {
                     x: 14px + Math.mod(i,root.pointer-cols)*((parent.width - 28px - (root.pointer-cols - 1)*8px)/root.pointer-cols+8px);
                     y: 150px + Math.floor(i/root.pointer-cols)*88px;
                     width: (parent.width - 28px - (root.pointer-cols - 1)*8px)/root.pointer-cols; height: 80px;
                     title: name; art: root.cursor-grid-images.length > i ? root.cursor-grid-images[i] : root.empty-image;
                     art-size: 48px; selected: i==root.pointer-role;
-                    invoked => { root.pointer-role = i; root.refresh-cursor-art(); root.status-line = "仅预览该角色 · 不替换系统"; }
+                    invoked => { root.pointer-role = i; root.refresh-cursor-art(); root.status-line = root.tr("仅预览该角色 · 不替换系统","Role preview · system unchanged"); }
                 }
-                Label { x: 16px; y: parent.height - 85px; width: 130px; height: 36px; text: "预览尺寸（DIP）"; }
+                Label { x: 16px; y: parent.height - 85px; width: 130px; height: 36px; text: root.tr("预览尺寸（DIP）","Preview size (DIP)"); }
                 for size[i] in [32,48,64] : Action {
                     x: 150px+i*(parent.width - 166px)/3; y: parent.height - 85px;
                     width: (parent.width - 166px)/3 - 6px; height: 36px;
                     label: "\{size} DIP"; selected: root.cursor-size==size; focus-observed => { root.focus-probe-tag = "cursor-size-\{size}"; }
                     invoked => { root.cursor-size=size; root.refresh-cursor-art(); }
                 }
-                Caption { x: 16px; y: parent.height - 38px; width: parent.width - 32px; height: 29px; text: "32 / 48 / 64 DIP 按渲染比例直接由原矢量生成；不改变 Windows 指针尺寸。"; font-size: 11px; }
+                Caption { x: 16px; y: parent.height - 38px; width: parent.width - 32px; height: 29px; text: root.tr("32 / 48 / 64 DIP 按渲染比例直接由原矢量生成；不改变 Windows 指针尺寸。","32 / 48 / 64 DIP rendered from original vectors; does not change Windows cursor size."); font-size: 11px; }
             }
-            Card { x: 0px; y: root.pointer-panel-end + 14px; width: parent.width; height: 198px; title: "指针与显示"; subtitle: "真实模式共三种；主题独立，不是第四种模式。";
-                Label { x: 16px; y: 74px; width: 108px; height: 36px; text: "指针模式"; }
-                for name[i] in ["激光光标","系统指针","系统 + 红点"] : Action {
+            Card { x: 0px; y: root.pointer-panel-end + 14px; width: parent.width; height: 198px; title: root.tr("指针与显示","Pointer & display"); subtitle: root.tr("真实模式共三种；主题独立，不是第四种模式。","Three pointer modes; theme is independent.");
+                Label { x: 16px; y: 74px; width: 108px; height: 36px; text: root.tr("指针模式","Pointer mode"); }
+                for name[i] in [root.tr("激光光标","Laser"),root.tr("系统指针","System"),root.tr("系统 + 红点","System + dot")] : Action {
                     x: 128px+i*(parent.width - 144px)/3; y: 74px; width: (parent.width - 144px)/3 - 6px; height: 36px;
-                    label: name; selected: root.pointer-mode==i; allowed: !root.show-theme-confirm;
-                    invoked => { root.pointer-mode=i; root.status-line = "已切换演示指针模式"; }
+                    label: name; selected: root.pointer-mode==i; allowed: root.editable-now && !InteractionGate.active;
+                    invoked => { root.change-live(4,i); }
                 }
-                SwitchRow { x: 14px; y: 124px; width: parent.width - 28px; height: 58px; title: "自适应指针形状"; detail: "仅激光光标模式可修改，其他模式保留选项。点击应用预览后提交本窗口草稿。";
-                    checked: root.adaptive-shapes; allowed: root.pointer-mode==0;
+                SwitchRow { x: 14px; y: 124px; width: parent.width - 28px; height: 58px; title: root.tr("自适应指针形状","Adaptive pointer shapes"); detail: root.tr("仅激光光标模式可修改，其他模式保留选项。点击应用提交草稿。","Editable only in Laser; other modes retain the value. Apply commits the draft.");
+                    checked: root.adaptive-shapes; allowed: root.editable-now && root.pointer-mode==0;
                     invoked => { root.adaptive-shapes = !root.adaptive-shapes; }
                 }
             }
         }
         if root.page==2 : Rectangle {
             x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 1542px;
-            Card { x: 0px; y: 0px; width: parent.width; height: 462px; title: "互动增强 · 实验";
-                subtitle: "底栏「互动增强」为总开关；下方是现有动作说明。";
+            Card { x: 0px; y: 0px; width: parent.width; height: 462px; title: root.tr("互动增强 · 实验","Enhanced interactions");
+                subtitle: root.tr("底栏「互动增强」为总开关；下方是现有动作说明。","The footer master switch controls these existing behaviors.");
                 for name[i] in root.explanation-titles : InfoRow {
                     x: 14px; y: 73px + i*70px; width: parent.width - 28px; height: 64px;
                     title: name; detail: root.explanation-details[i];
                 }
-                Caption { x: 16px; y: 429px; width: parent.width - 32px; height: 24px; text: "没有逐动作独立开关或文字淡化比例设置。"; font-size: 11px; }
+                Caption { x: 16px; y: 429px; width: parent.width - 32px; height: 24px; text: root.tr("没有逐动作独立开关或文字淡化比例设置。","No per-action switches or custom text fading ratio."); font-size: 11px; }
             }
-            Card { x: 0px; y: 476px; width: parent.width; height: 590px; title: "新增互动 · 可选实验";
-                subtitle: "全部默认关闭，独立于互动增强总开关；点击应用预览提交草稿。";
+            Card { x: 0px; y: 476px; width: parent.width; height: 590px; title: root.tr("新增互动 · 可选实验","New opt-in interactions");
+                subtitle: root.tr("全部默认关闭，独立于互动增强总开关；点击应用提交草稿。","All off by default, independent of the master switch. Apply commits the draft.");
                 for name[i] in root.extra-titles : SwitchRow {
-                    x: 14px; y: 74px + i*72px; width: parent.width - 28px; height: 64px; title: name; detail: root.extra-details[i]; checked: root.extra-values[i];
+                    x: 14px; y: 74px + i*72px; width: parent.width - 28px; height: 64px; title: name; detail: root.extra-details[i]; checked: root.extra-values[i]; allowed: root.editable-now;
                     focus-observed => { root.focus-probe-tag = "extra-\{i}"; }
                     invoked => { root.toggle-extra(i); }
                 }
             }
-            Card { x: 0px; y: 1080px; width: parent.width; height: 448px; title: "紧密跟随"; subtitle: root.tight-available ? "当前动物支持紧密跟随；关闭总开关会保留子项设置。" : "当前动物不支持紧密跟随；原有设置值保留。";
-                Caption { x: 16px; y: 65px; width: parent.width - 32px; height: 38px; text: "支持黑猫、橘猫、银渐层、三花德文、蓝灰英长；其他宠物保留原跟随流程。"; }
+            Card { x: 0px; y: 1080px; width: parent.width; height: 448px; title: root.tr("紧密跟随","Tight follow"); subtitle: root.tight-available ? root.tr("当前动物支持紧密跟随；关闭总开关会保留子项设置。","Supported animal; disabling the master retains child values.") : root.tr("当前动物不支持紧密跟随；原有设置值保留。","Current animal not supported; values are retained.");
+                Caption { x: 16px; y: 65px; width: parent.width - 32px; height: 38px; text: root.tr("支持黑猫、橘猫、银渐层、三花德文、蓝灰英长；其他宠物保留原跟随流程。","Available for black, orange, silver shaded, Devon Rex and blue-gray longhair."); }
                 for name[i] in root.tight-titles : SwitchRow {
                     x: i==0 ? 14px : 26px; y: 106px + i*46px; width: parent.width - (i==0 ? 28px : 40px); height: 40px;
-                    title: name; checked: root.tight-values[i]; allowed: root.tight-available && (i==0 || root.tight-follow);
+                    title: name; checked: root.tight-values[i]; allowed: root.editable-now && root.tight-available && (i==0 || root.tight-follow);
                     focus-observed => { root.focus-probe-tag = "tight-\{i}"; }
                     invoked => { root.toggle-tight(i); }
+                }
+            }
+        }
+        if root.page==3 : Rectangle {
+            x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 1256px;
+            Card { x: 0px; y: 0px; width: parent.width; height: 360px; title: root.tr("实时状态","Live status");
+                subtitle: root.core-connected ? root.tr("核心进程实测 · 窗口打开时更新","Core process measurements · updated while open") : root.tr("未连接核心；暂不可获取实测数据","Core disconnected · measurements unavailable");
+                for name[i] in [root.tr("当前帧率","Current FPS"),root.tr("私有内存","Private bytes"),root.tr("工作集","Working set")] : MetricTile {
+                    x: 14px + i*((parent.width - 48px)/3+10px); y: 72px; width: (parent.width - 48px)/3; height: 76px;
+                    title: name; value: i==0 ? root.metric-fps : i==1 ? root.metric-private : root.metric-working-set;
+                    value-font: root.panel-width-dip<600 ? 17px : 21px;
+                }
+                for name[i] in [root.tr("活跃帧间隔 P95","Active frame interval P95"),root.tr("最大活跃帧间隔","Maximum active interval")] : MetricTile {
+                    x: 14px + i*((parent.width - 38px)/2+10px); y: 158px; width: (parent.width - 38px)/2; height: 68px;
+                    title: name; value: i==0 ? root.metric-frame-p95 : root.metric-frame-max; value-font: 17px;
+                }
+                DynamicRow { x: 14px; y: 236px; width: (parent.width - 38px)/2; height: 86px; title: root.tr("渲染模式 · 已应用","Applied render mode"); value: root.metric-render-mode; }
+                DynamicRow { x: 24px+(parent.width - 38px)/2; y: 236px; width: (parent.width - 38px)/2; height: 86px; title: root.tr("当前运行 / 缓存状态","Runtime / bake status"); value: root.metric-runtime-status; }
+                Caption { x: 16px; y: 332px; width: parent.width - 32px; height: 23px; font-size: 11px; text: root.tr("私有内存、工作集仅指核心进程，不是本设置窗口。缺值显示 —。","Memory refers to the core process, not this settings window. — means unavailable."); }
+            }
+            Card { x: 0px; y: 374px; width: parent.width; height: 290px; title: root.tr("帧缓存与磁盘","Frame cache & disk"); subtitle: root.tr("全部已识别本地缓存 · 逻辑文件大小","All recognized local caches · logical bytes");
+                DynamicRow { x: 14px; y: 72px; width: parent.width - 28px; height: 62px; title: root.tr("当前缓存索引","Current cache index"); value: root.metric-cache-index; }
+                DynamicRow { x: 14px; y: 142px; width: parent.width - 28px; height: 62px; title: root.tr("全部帧缓存 · 逻辑文件大小","All frame caches · logical size"); value: root.metric-cache-overview; }
+                Action { x: 14px; y: 213px; width: min(194px,parent.width - 28px); height: 36px; label: root.cache-operation-active ? root.tr("正在清理…","Cleaning…") : root.tr("清理全部帧缓存","Clear frame caches");
+                    allowed: (root.demo-mode || root.runtime-editable) && !root.cache-operation-active;
+                    invoked => { root.open-cache-confirm(); }
+                }
+                Caption { x: 224px; y: 211px; width: parent.width - 240px; height: 50px; text: root.metric-cache-cleanup; }
+                Caption { x: 16px; y: 263px; width: parent.width - 32px; height: 21px; font-size: 11px; text: root.tr("清理需确认并安全停止写入；未连接核心时不可操作。","Confirm cleanup and stop writes safely; requires the core."); }
+            }
+            Card { x: 0px; y: 678px; width: parent.width; height: 320px; title: root.tr("帧率与渲染","Frame rate & rendering"); subtitle: root.tr("下方为草稿，应用后生效","Draft settings are committed on Apply");
+                Label { x: 16px; y: 70px; width: 108px; height: 36px; text: root.tr("帧率上限","Frame cap"); }
+                for name[i] in [root.tr("自动高刷","Automatic"),"60 FPS","30 FPS"] : Action {
+                    x: 128px+i*(parent.width - 144px)/3; y: 70px; width: (parent.width - 144px)/3 - 6px; height: 36px;
+                    label: name; selected: root.rate-mode==i; allowed: root.editable-now; focus-observed => { root.focus-probe-tag="rate-\{i}"; }
+                    invoked => { root.rate-mode=i; }
+                }
+                Label { x: 16px; y: 116px; height: 25px; width: parent.width - 32px; text: root.tr("缓存模式","Cache mode"); }
+                for name[i] in [root.tr("实时渲染 · 不落盘","Live render · no disk cache"),root.tr("完整帧烘焙 · 预生成当前规格","Full bake · generate current coat / size"),root.tr("即时按需缓存 · 生成和复用","On demand · generate & reuse")] : Action {
+                    x: 14px; y: 146px + i*46px; width: parent.width - 28px; height: 40px; label: name; selected: root.cache-mode==i;
+                    allowed: root.editable-now && !root.cache-operation-active;
+                    focus-observed => { root.focus-probe-tag="cache-mode-\{i}"; } invoked => { root.cache-mode=i; }
+                }
+                Caption { x: 16px; y: 286px; width: parent.width - 32px; height: 29px; font-size: 11px; text: root.tr("16 MiB 是热缓存预算，不是程序实际内存上限。","16 MiB is the hot-frame cache budget, not the app memory limit."); }
+            }
+            Card { x: 0px; y: 1012px; width: parent.width; height: 230px; title: root.tr("运行偏好","Runtime preferences"); subtitle: root.tr("应用后提交草稿；音效与自动静默仍在底栏","Apply commits draft; sounds and auto-quiet stay in the footer");
+                SwitchRow { x: 14px; y: 70px; width: parent.width - 28px; height: 42px; title: root.startup-known || root.demo-mode ? root.tr("开机静默自启","Launch silently at login") : root.tr("开机静默自启 · 状态未知","Launch silently · state unavailable"); checked: root.start-at-login;
+                    allowed: root.editable-now && (root.startup-known || root.demo-mode); invoked => { root.start-at-login=!root.start-at-login; }
+                }
+                SwitchRow { x: 14px; y: 120px; width: parent.width - 28px; height: 42px; title: root.tr("更新提醒","Update notifications"); checked: root.updates; allowed: root.editable-now; invoked => { root.updates=!root.updates; } }
+                Label { x: 16px; y: 174px; width: 108px; height: 37px; text: root.tr("界面语言","Language"); }
+                for name[i] in ["简体中文","English"] : Action {
+                    x: 128px+i*(parent.width - 144px)/2; y: 174px; width: (parent.width - 144px)/2 - 6px; height: 37px; label: name;
+                    selected: i==0 ? !root.english : root.english; allowed: root.editable-now;
+                    focus-observed => { root.focus-probe-tag = "language-\{i}"; }
+                    invoked => { root.english=i==1; }
                 }
             }
         }
@@ -493,32 +675,32 @@ export component SettingsWindow inherits Window {
     Rectangle {
         x: 0px; y: parent.height - 58px; width: parent.width; height: 58px; background: Tokens.surface;
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Tokens.border; }
-        SwitchRow { x: 14px; y: 10px; width: 108px; height: 38px; title: "互动增强"; checked: root.enhanced; compact: true; invoked => { root.enhanced = !root.enhanced; } }
-        SwitchRow { x: 124px; y: 10px; width: 108px; height: 38px; title: "自动静默"; checked: root.auto-quiet; compact: true; invoked => { root.auto-quiet = !root.auto-quiet; } }
-        SwitchRow { x: 234px; y: 10px; width: 78px; height: 38px; title: "音效"; checked: root.sounds; compact: true; invoked => { root.sounds = !root.sounds; } }
-        Text { x: 324px; y: 9px; height: 19px; text: "阶段 2 / 4 · " + root.tabs[root.page]; font-weight: 600; font-size: 12px; color: Tokens.strong-text; }
-        Caption { x: 324px; y: 30px; height: 18px; width: parent.width - 636px; text: root.draft-dirty ? "演示草稿待应用" : "本地预览 · 不写配置"; font-size: 11px; }
-        Action { x: parent.width - 298px; y: 10px; width: 70px; height: 38px; label: "关于"; invoked => { root.show-about = true; } }
-        Action { x: parent.width - 220px; y: 10px; width: 106px; height: 38px; label: "恢复默认"; invoked => { root.reset-preview(); } }
-        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; allowed: root.draft-dirty; invoked => { root.apply-preview(); } }
+        SwitchRow { x: 14px; y: 10px; width: 108px; height: 38px; title: root.tr("互动增强","Enhanced"); checked: root.enhanced; compact: true; allowed: root.editable-now; invoked => { root.enhanced = !root.enhanced; } }
+        SwitchRow { x: 124px; y: 10px; width: 108px; height: 38px; title: root.tr("自动静默","Auto-quiet"); checked: root.auto-quiet; compact: true; allowed: root.editable-now; invoked => { root.auto-quiet = !root.auto-quiet; } }
+        SwitchRow { x: 234px; y: 10px; width: 78px; height: 38px; title: root.tr("音效","Sounds"); checked: root.sounds; compact: true; allowed: root.editable-now; invoked => { root.sounds = !root.sounds; } }
+        Text { x: 324px; y: 9px; height: 19px; text: root.tr("阶段 3 / 4 · ","Stage 3 / 4 · ") + root.tabs[root.page]; font-weight: 600; font-size: 12px; color: Tokens.strong-text; }
+        Caption { x: 324px; y: 30px; height: 18px; width: parent.width - 636px; text: root.bridge-pending ? root.tr("请求处理中…","Request pending…") : root.draft-dirty ? root.tr("草稿待应用","Draft pending Apply") : root.demo-mode ? root.tr("验收演示","Demo") : root.bridge-status; font-size: 11px; }
+        Action { x: parent.width - 298px; y: 10px; width: 70px; height: 38px; label: root.tr("关于","About"); invoked => { root.show-about = true; } }
+        Action { x: parent.width - 220px; y: 10px; width: 106px; height: 38px; label: root.tr("恢复默认","Reset defaults"); allowed: root.editable-now && !root.cache-operation-active; invoked => { root.reset-preview(); } }
+        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: root.demo-mode ? root.tr("应用预览","Apply demo") : root.tr("应用","Apply"); emphasized: true; allowed: root.draft-dirty && root.editable-now; invoked => { root.apply-preview(); } }
     }
     if root.show-about : Rectangle {
         x: 0px; y: 0px; width: parent.width; height: parent.height; background: #00000080;
         TouchArea {}
         Rectangle {
             width: min(520px,parent.width - 60px); height: 305px; background: Tokens.surface; border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
-            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: "关于 ChasePaw · 阶段二"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
-            Caption { x: 22px; y: 58px; width: parent.width - 44px; height: 94px; text: "原型使用 Rust + Slint 1.19.1（winit / software），Windows 原生窗口。Mica 相似静态材质，不是 DWM Mica。原始猫角色及动画引擎：@bitan_builds · catcursor.space。"; }
+            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: root.tr("关于 ChasePaw · 阶段三","About ChasePaw · Stage 3"); font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
+            Caption { x: 22px; y: 58px; width: parent.width - 44px; height: 94px; text: root.tr("原型使用 Rust + Slint 1.19.1（winit / software），Windows 原生窗口。Mica 相似静态材质，不是 DWM Mica。原始猫角色及动画引擎：@bitan_builds · catcursor.space。","Rust + Slint 1.19.1 (winit / software), native Windows window. Static Mica-like colors, not DWM Mica. Original cat characters and animation: @bitan_builds · catcursor.space."); }
             AboutSlint { x: 22px; y: 151px; width: parent.width - 44px; height: 84px; }
-            Action { x: parent.width - 108px; y: parent.height - 55px; width: 90px; height: 38px; label: "关闭"; invoked => { root.show-about = false; } }
+            Action { x: parent.width - 108px; y: parent.height - 55px; width: 90px; height: 38px; label: root.tr("关闭","Close"); invoked => { root.show-about = false; } }
         }
     }
     theme-overlay := FocusScope {
-        visible: root.show-theme-confirm; enabled: root.show-theme-confirm;
+        visible: InteractionGate.active; enabled: InteractionGate.active;
         focus-on-click: false; focus-on-tab-navigation: false;
         x: 0px; y: 0px; width: parent.width; height: parent.height;
         capture-key-pressed(event) => {
-            if event.text == Key.Escape { root.close-theme-confirm(false); return accept; }
+            if event.text == Key.Escape { if root.show-offline-confirm { root.close-offline-confirm(false); } else if root.show-cache-confirm { root.close-cache-confirm(false); } else { root.close-theme-confirm(false); } return accept; }
             if event.text == Key.Tab {
                 if theme-cancel.has-focus { theme-yes.focus(); } else { theme-cancel.focus(); }
                 return accept;
@@ -529,18 +711,19 @@ export component SettingsWindow inherits Window {
         Rectangle {
             width: min(520px,parent.width - 60px); height: 224px; background: Tokens.surface;
             border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
-            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: "启用整套主题指针 · 模拟"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
+            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: root.show-offline-confirm ? root.tr("开启离线配置编辑","Enable offline editing") : root.show-cache-confirm ? root.tr("清理全部帧缓存","Clear all frame caches") : root.demo-mode ? root.tr("启用整套主题指针 · 模拟","Enable cursor theme · demo") : root.tr("启用整套主题指针","Enable cursor theme"); font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
             Caption { x: 22px; y: 56px; width: parent.width - 44px; height: 104px;
-                text: "正式功能会在系统指针模式下替换全部 17 种光标，并保存原指针方案。可随时一键恢复。"+(root.pointer-mode != 1 ? "\n当前模式不变，主题保持暂挂。" : "")+"\n本原型仅模拟确认结果，不访问系统指针或配置。"; }
+                text: root.show-offline-confirm ? root.tr("开启后修改动物、尺寸、透明度和指针模式会即时保存到原有真实配置；其他草稿在点击应用后保存。仅在原核心未运行时允许写入，且下次启动才生效。不操作系统指针、启动项或缓存。","Live selections save to real preferences; Apply saves other draft fields. Editing requires the core to be closed and takes effect on the next launch. No cursor, startup or cache changes.") : root.show-cache-confirm ? root.tr("清理所有已识别本地帧缓存。正式操作会先保存实时模式、停止写入并等待退出，再删除文件。清完保持实时；其他设置、未知目录和指针不变。","Clear all recognized caches. The core saves live mode, waits for writers to stop, then deletes; other settings and unknown files are retained.") + (root.demo-mode ? root.tr("\n当前仅演示确认，不删除文件。","\nDemo only: no files deleted.") : "") : root.tr("系统指针模式下替换全部17种光标，并保存原指针方案。可随时一键恢复。","Replace all 17 system cursor roles only in System mode, preserve the previous scheme, and allow recovery.")+(root.pointer-mode != 1 ? root.tr("\n当前模式不变，主题保持暂挂。","\nKeep current mode; theme will be suspended.") : "")+(root.demo-mode ? root.tr("\n本原型仅模拟确认结果，不访问系统指针或配置。","\nDemo only: no system changes.") : "");
+            }
             theme-cancel := Action { x: parent.width - 220px; y: parent.height - 55px; width: 92px; height: 38px;
-                label: "取消"; modal-action: true; allowed: root.show-theme-confirm;
-                focus-observed => { root.focus-probe-tag = "theme-cancel"; }
-                invoked => { root.close-theme-confirm(false); }
+                label: root.tr("取消","Cancel"); modal-action: true; allowed: InteractionGate.active;
+                focus-observed => { root.focus-probe-tag = root.show-offline-confirm ? "offline-cancel" : root.show-cache-confirm ? "cache-cancel" : "theme-cancel"; }
+                invoked => { if root.show-offline-confirm { root.close-offline-confirm(false); } else if root.show-cache-confirm { root.close-cache-confirm(false); } else { root.close-theme-confirm(false); } }
             }
             theme-yes := Action { x: parent.width - 120px; y: parent.height - 55px; width: 102px; height: 38px;
-                label: "确认演示"; emphasized: true; modal-action: true; allowed: root.show-theme-confirm;
-                focus-observed => { root.focus-probe-tag = "theme-yes"; }
-                invoked => { root.close-theme-confirm(true); }
+                label: root.demo-mode ? root.tr("确认演示","Confirm demo") : root.tr("确认","Confirm"); emphasized: true; modal-action: true; allowed: InteractionGate.active;
+                focus-observed => { root.focus-probe-tag = root.show-offline-confirm ? "offline-yes" : root.show-cache-confirm ? "cache-yes" : "theme-yes"; }
+                invoked => { if root.show-offline-confirm { root.close-offline-confirm(true); } else if root.show-cache-confirm { root.close-cache-confirm(true); } else { root.close-theme-confirm(true); } }
             }
         }
     }

@@ -272,7 +272,8 @@ impl Stage2{
                 nav(ui,3);self.advance(90);
             }
             48=>{
-                expect(q,"performance stage locked rather than fake data",ui.get_page()==2);
+                expect(q,"performance page open but unavailable core metrics are dashes",ui.get_page()==3&&ui.get_metric_fps().as_str()=="—"&&ui.get_metric_private().as_str()=="—");
+                nav(ui,2);
                 click(ui,w-166.,h-29.);self.advance(110);
             }
             49=>{

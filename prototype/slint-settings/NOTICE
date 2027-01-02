@@ -1,4 +1,4 @@
-ChasePaw settings appearance prototype, Stage 2 only.
+ChasePaw settings independent settings prototype, Stage 3 partial integration.
 New prototype code: MIT as ChasePaw.
 Original cat characters and animation engine: @bitan_builds, https://catcursor.space/.
 Artwork is supplied by the existing ChasePaw native-render evidence; see asset-manifest.json.

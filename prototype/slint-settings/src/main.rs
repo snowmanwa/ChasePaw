@@ -4,6 +4,14 @@ use slint::platform::{PointerEventButton, WindowEvent};
 use std::{cell::RefCell, fs, io::{self, Write}, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 slint::include_modules!();
 mod qa_stage2;
+mod qa_stage3;
+mod config_bridge;
+mod ui_bridge;
+#[cfg(windows)] include!("native_render_modules.rs");
+#[cfg(windows)] mod native_preview_worker;
+#[cfg(windows)] mod native_preview;
+#[cfg(windows)] mod native_preview_qa;
+
 
 #[path="../../../src/cursor_theme_art.rs"]
 mod cursor_theme_art; // exact original production vector renderer, not system cursor APIs
@@ -246,6 +254,7 @@ struct Qa {
     native_start:Option<Instant>,
     stream_samples:Vec<(f64,f32)>,
     phase2:qa_stage2::Stage2,
+    phase3:qa_stage3::Stage3,
 }
 fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<dyn std::error::Error>> {
     fs::create_dir_all(&dir)?;
@@ -470,12 +479,18 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             29=>{
                 let mut phase2=std::mem::take(&mut q.phase2);
                 let done=phase2.tick(&ui,&mut q,&d);q.phase2=phase2;
-                if done||t>80000{
-                    if !done{q.checks.push(("stage2 completed before timeout".into(),false));}
-                    let mut report=String::from("Stage 2 native Winit scene QA, including Stage 1 regression. Renderer readbacks only.\n");
+                if done{q.step=30;}
+                else if t>90000{q.checks.push(("stage2 completed before timeout".into(),false));q.step=30;}
+            }
+            30=>{
+                let mut phase3=std::mem::take(&mut q.phase3);
+                let done=phase3.tick(&ui,&mut q,&d);q.phase3=phase3;
+                if done||t>130000{
+                    if !done{q.checks.push(("stage3 completed before timeout".into(),false));}
+                    let mut report=String::from("Stage 3 native Winit scene QA, including earlier-stage regression. Renderer readbacks and demo scene events; no config writes.\n");
                     for (n,ok) in &q.checks {report.push_str(&format!("{} {n}\n",if *ok {"PASS"}else{"FAIL"}));}
                     for v in &q.notes{report.push_str(v);report.push('\n');}
-                    let _=fs::write(d.join("probe.txt"),report);q.step+=1;let _=slint::quit_event_loop();
+                    let _=fs::write(d.join("probe.txt"),report);q.step=31;let _=slint::quit_event_loop();
                 }
             }
             _=>{if t>=20000{let _=fs::write(d.join("error.txt"),"timeout");let _=slint::quit_event_loop();}}
@@ -483,17 +498,26 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
     });
     ui.show()?;slint::run_event_loop()?;drop(timer);ui.hide()?;
     let q=state.borrow();
-    if q.step<30 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
+    if q.step<31 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
     Ok(())
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
+    #[cfg(windows)]
+    if let Some(code)=native_preview_worker::dispatch_worker(){std::process::exit(code)}
     let start=Instant::now();
     std::env::set_var("SLINT_BACKEND","winit-software");
+    let mut args=std::env::args_os().skip(1);
+    let first=args.next();
+    #[cfg(windows)]
+    if first.as_deref()==Some(std::ffi::OsStr::new("--qa-native-preview")){
+        let path=args.next().map(PathBuf::from).ok_or("expected native preview QA directory")?;
+        return native_preview_qa::run(path);
+    }
     let ui=SettingsWindow::new()?;
     install_cursor_art(&ui);
     ui.set_reduce_motion(system_reduce_motion());
-    let mut args=std::env::args_os().skip(1);
-    if args.next().as_deref()==Some(std::ffi::OsStr::new("--qa")){
+    #[cfg(windows)] let _native_preview=native_preview::install_native_preview(&ui);
+    if first.as_deref()==Some(std::ffi::OsStr::new("--qa")){
         // Exact logical renderer captures; scale override is explicitly synthetic.
         ui.window().set_size(LogicalSize::new(1120.,720.));
         let path=args.next().map(PathBuf::from).ok_or("expected QA directory")?;
@@ -501,8 +525,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
         if let Err(ref e)=result{let _=fs::write(path.join("error.txt"),e.to_string());}
         result
     } else {
+        // Normal entry loads existing preferences without a migration write.
+        // The offline adapter rejects any write while the real core/update gates exist.
+        // Explicit --demo remains an isolated visual-only session.
+        if first.as_deref()!=Some(std::ffi::OsStr::new("--demo")) {ui_bridge::install_offline(&ui);}
         // Normal entry point clamps primary monitor work area including native frame.
-        // This reads displays only: no persistence, no IPC, no pet process.
         #[cfg(windows)] native::fit_startup(&ui);
         #[cfg(not(windows))] ui.window().set_size(LogicalSize::new(1120.,720.));
         ui.run()?;
