@@ -3,6 +3,90 @@ use slint::{ComponentHandle, LogicalPosition, LogicalSize, Timer, TimerMode};
 use slint::platform::{PointerEventButton, WindowEvent};
 use std::{cell::RefCell, fs, io::{self, Write}, path::{Path, PathBuf}, rc::Rc, time::{Duration, Instant}};
 slint::include_modules!();
+mod qa_stage2;
+
+#[path="../../../src/cursor_theme_art.rs"]
+mod cursor_theme_art; // exact original production vector renderer, not system cursor APIs
+
+fn art_pixels(role:usize,n:i32,frame:usize)->slint::SharedPixelBuffer<slint::Rgba8Pixel>{
+    let mut raw=vec![0u32;(n*n) as usize];
+    cursor_theme_art::rasterize(role,n,frame,&mut raw).expect("valid preview art bounds");
+    let mut pixels=slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(n as u32,n as u32);
+    for (dst,&src) in pixels.make_mut_bytes().chunks_exact_mut(4).zip(&raw) {
+        // AARRGGBB premultiplied words -> premultiplied RGBA, preserve every channel.
+        dst.copy_from_slice(&[(src>>16)as u8,(src>>8)as u8,src as u8,(src>>24)as u8]);
+    }
+    pixels
+}
+fn art_image(role:usize,n:i32,frame:usize)->slint::Image{
+    slint::Image::from_rgba8_premultiplied(art_pixels(role,n,frame))
+}
+fn raster_size(dip:i32,scale:f32)->i32{((dip as f32*scale).round()as i32).clamp(16,256)}
+#[derive(Default)]
+struct CursorArtState {
+    grid_px:i32,
+    preview:Option<(usize,i32,usize)>,
+    epoch:Option<Instant>,
+}
+impl CursorArtState{
+    fn refresh(&mut self,ui:&SettingsWindow){
+        if ui.get_page()!=1{
+            if self.grid_px!=0 || self.preview.is_some(){
+                self.grid_px=0;self.preview=None;self.epoch=None;
+                ui.set_cursor_grid_images(slint::ModelRc::default());
+                ui.set_cursor_preview_image(slint::Image::default());
+                ui.set_cursor_frame(0);ui.set_cursor_raster_px(0);
+            }
+            return;
+        }
+        let s=ui.window().scale_factor();
+        let grid_px=raster_size(48,s);
+        if grid_px!=self.grid_px{
+            let imgs=(0..cursor_theme_art::ROLE_COUNT).map(|r|art_image(r,grid_px,0)).collect::<Vec<_>>();
+            ui.set_cursor_grid_images(slint::ModelRc::new(slint::VecModel::from(imgs)));
+            self.grid_px=grid_px;ui.set_cursor_grid_render_count(ui.get_cursor_grid_render_count()+1);
+        }
+        let role=(ui.get_pointer_role().clamp(0,16)) as usize;
+        let n=raster_size(ui.get_cursor_size(),s);
+        let changed=self.preview.is_none_or(|(r,p,_)|r!=role || p!=n);
+        if changed { self.epoch=None; }
+        let animate=matches!(role,2|3)&&!ui.get_reduce_motion()&&!ui.get_preview_paused();
+        let frame=if animate{
+            // Original ANI: 8/60 seconds per frame. Monotonic elapsed time,
+            // no accumulated tick error and no work if the frame is unchanged.
+            let epoch=self.epoch.get_or_insert_with(Instant::now);
+            ((epoch.elapsed().as_micros()*60 / 8_000_000) as usize)%cursor_theme_art::ANIMATION_FRAMES
+        }else{self.epoch=None;0};
+        if self.preview!=Some((role,n,frame)){
+            let (hx,hy)=cursor_theme_art::hotspot(role,n);
+            ui.set_cursor_preview_image(art_image(role,n,frame));
+            ui.set_cursor_frame(frame as i32);
+            ui.set_cursor_raster_px(n);
+            ui.set_cursor_hot_x(hx as i32);ui.set_cursor_hot_y(hy as i32);
+            ui.set_cursor_render_count(ui.get_cursor_render_count()+1);
+            self.preview=Some((role,n,frame));
+        }
+    }
+}
+fn install_cursor_art(ui:&SettingsWindow){
+    let state=Rc::new(RefCell::new(CursorArtState::default()));
+    let weak=ui.as_weak();
+    ui.on_refresh_cursor_art(move||{
+        if let Some(ui)=weak.upgrade(){ state.borrow_mut().refresh(&ui); }
+    });
+}
+fn valid_preview(ui:&SettingsWindow)->bool{
+    let r=ui.get_pointer_role()as usize;let n=raster_size(ui.get_cursor_size(),ui.window().scale_factor());let f=ui.get_cursor_frame()as usize;
+    let (hx,hy)=cursor_theme_art::hotspot(r,n);
+    ui.get_cursor_raster_px()==n&&ui.get_cursor_hot_x()==hx as i32&&ui.get_cursor_hot_y()==hy as i32&&
+      ui.get_cursor_preview_image().to_rgba8_premultiplied().is_some_and(|p|p.width()==n as u32&&p.height()==n as u32&&p.as_bytes()==art_pixels(r,n,f).as_bytes())
+}
+fn valid_grid(ui:&SettingsWindow)->bool{
+    use slint::Model;
+    let n=raster_size(48,ui.window().scale_factor());let imgs=ui.get_cursor_grid_images();
+    imgs.row_count()==17&&(0..17usize).all(|r|imgs.row_data(r).and_then(|img|img.to_rgba8_premultiplied()).is_some_and(|p|p.width()==n as u32&&p.height()==n as u32&&p.as_bytes()==art_pixels(r,n,0).as_bytes()))
+}
+
 
 fn click(ui: &SettingsWindow, x: f32, y: f32) {
     let position = LogicalPosition::new(x, y);
@@ -154,6 +238,7 @@ struct Qa {
     native_single:Vec<(f64,f32)>,
     native_start:Option<Instant>,
     stream_samples:Vec<(f64,f32)>,
+    phase2:qa_stage2::Stage2,
 }
 fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<dyn std::error::Error>> {
     fs::create_dir_all(&dir)?;
@@ -367,23 +452,32 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 expect(&mut q,"compact footer Apply remains reachable",ui.get_status_line().as_str().contains("已应用"));
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.stream_samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("continuous-reverse-offset.csv"),csv);
-                let mut report=String::from("Stage 1 native Winit scene QA. Renderer readbacks only.\n");
-                for (n,ok) in &q.checks {report.push_str(&format!("{} {n}\n",if *ok {"PASS"}else{"FAIL"}));}
-                for v in &q.notes{report.push_str(v);report.push('\n');}
-                let _=fs::write(d.join("probe.txt"),report);q.step+=1;let _=slint::quit_event_loop();
+                q.step+=1;
+            }
+            29=>{
+                let mut phase2=std::mem::take(&mut q.phase2);
+                let done=phase2.tick(&ui,&mut q,&d);q.phase2=phase2;
+                if done||t>80000{
+                    if !done{q.checks.push(("stage2 completed before timeout".into(),false));}
+                    let mut report=String::from("Stage 2 native Winit scene QA, including Stage 1 regression. Renderer readbacks only.\n");
+                    for (n,ok) in &q.checks {report.push_str(&format!("{} {n}\n",if *ok {"PASS"}else{"FAIL"}));}
+                    for v in &q.notes{report.push_str(v);report.push('\n');}
+                    let _=fs::write(d.join("probe.txt"),report);q.step+=1;let _=slint::quit_event_loop();
+                }
             }
             _=>{if t>=20000{let _=fs::write(d.join("error.txt"),"timeout");let _=slint::quit_event_loop();}}
         }
     });
     ui.show()?;slint::run_event_loop()?;drop(timer);ui.hide()?;
     let q=state.borrow();
-    if q.step<29 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
+    if q.step<30 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
     Ok(())
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
     let start=Instant::now();
     std::env::set_var("SLINT_BACKEND","winit-software");
     let ui=SettingsWindow::new()?;
+    install_cursor_art(&ui);
     ui.set_reduce_motion(system_reduce_motion());
     let mut args=std::env::args_os().skip(1);
     if args.next().as_deref()==Some(std::ffi::OsStr::new("--qa")){

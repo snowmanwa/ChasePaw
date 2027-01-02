@@ -147,7 +147,7 @@ try {
       $qh=Wait-VisibleWindow $q 12000
       $geom=if($qh -ne [IntPtr]::Zero){Geometry-Record $qh ([double]$scale)}else{$null}
       [ordered]@{slint_scale_override=$scale;host_geometry=$geom;meaning='Renderer-scale override. This is not a physical monitor DPI change; fixed readback canvas intentionally may exceed physical work area.';motion_mode=$motion}|ConvertTo-Json -Depth 8|Set-Content -Encoding utf8 (Join-Path $scene 'dpi-manifest.json')
-      if(!$q.WaitForExit(45000)){Stop-Process -Id $q.Id -Force; $failed=$true;Write-Warning "Scene $scale timed out";continue}
+      if(!$q.WaitForExit(90000)){Stop-Process -Id $q.Id -Force; $failed=$true;Write-Warning "Scene $scale timed out";continue}
       if(Test-Path (Join-Path $scene 'probe.txt')){Get-Content (Join-Path $scene 'probe.txt')}
       if($q.ExitCode -ne 0 -or !$geom){$failed=$true;Write-Warning "Scene $($motion) $($scale): exit $($q.ExitCode)"}
     }

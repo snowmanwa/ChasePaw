@@ -1,5 +1,5 @@
 {
-  "title": "ChasePaw Slint stage one actual display asset provenance",
+  "title": "ChasePaw stage 2 original pet assets and retained stage-one ordinary cursor; all 17 live pointer previews are direct production vector rasters",
   "source_notice": "Pet artwork is the actual project’s independently rendered v0.8 native Sit frame #9 display PNGs; all original pixel colors/alpha preserved after crop and padding. Cursor artwork is the approved v1.2 final art source 9da50fed...; actual 64px raw buffers from its previously verified export. No outside icons or replacement animals. Browser glass is a CSS mock, not proof of native Acrylic.",
   "pet_repository": "snowmanwa/CatCursor-Windows-rust",
   "pet_repo_commit": "b85b79dfb9852560ae0c005215dededdd64bb214",
@@ -566,5 +566,12 @@
     "cursors": 1,
     "animations": 0
   },
-  "png_bytes_total": 230971
+  "png_bytes_total": 230971,
+  "runtime_cursor_art": {
+    "source_path": "../../../src/cursor_theme_art.rs",
+    "production_base": "aafddbdcb6d3dbd86203c75589abfc4d4da6ec2d",
+    "git_blob": "e46c71c1377a3b42f3c746253077b23bdaacee92",
+    "sha256": "b13034e0dd66fc224faf327cb6d6b5b46498a1d74fd0d83e542500bb9e74dd7b",
+    "rendering": "Current immutable original production 4x area-sampled vector function directly reused; 17 static cards 48 DIP times scale, selected role exact 32/48/64 DIP times scale; original hotspot snap, premultiplied RGBA reorder only. No external bitmaps; ordinary non-pointer page uses prior verified stage1 static cursor."
+  }
 }

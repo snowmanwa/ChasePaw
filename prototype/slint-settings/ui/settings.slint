@@ -1,6 +1,7 @@
 import { Slider, ScrollView, AboutSlint, Palette } from "std-widgets.slint";
 import { Tokens } from "tokens.slint";
 struct Art { name: string, key: string, img: image }
+global InteractionGate { in-out property <bool> theme-confirm: false; }
 component Caption inherits Text {
     color: Tokens.secondary-text; font-size: Tokens.font-caption; wrap: word-wrap;
 }
@@ -12,39 +13,43 @@ component Action inherits FocusScope {
     in property <bool> selected;
     in property <bool> emphasized;
     in property <bool> allowed: true;
+    in property <bool> modal-action: false;
+    private property <bool> usable: root.allowed && (!InteractionGate.theme-confirm || root.modal-action);
     callback invoked();
     callback focus-observed();
     accessible-role: button; accessible-label: root.label;
     focus-gained(reason) => { if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); } root.focus-observed(); }
-    enabled: root.allowed;
+    enabled: root.usable;
     key-pressed(event) => {
-        if (root.allowed && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
+        if (root.usable && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
         return reject;
     }
     Rectangle {
         border-radius: Tokens.radius-control;
         border-width: root.has-focus || root.selected ? 2px : Tokens.border-hairline;
         border-color: root.has-focus || root.selected || root.emphasized ? Tokens.accent : Tokens.border;
-        background: root.emphasized ? Tokens.accent : root.selected ? Tokens.selection : mouse.has-hover && root.allowed ? Tokens.hover : Tokens.control;
+        background: root.emphasized ? Tokens.accent : root.selected ? Tokens.selection : mouse.has-hover && root.usable ? Tokens.hover : Tokens.control;
         animate background { duration: Tokens.hover-duration; easing: ease-out; }
         Label {
             x: 4px; width: parent.width - 8px;
             text: root.label;
-            color: !root.allowed ? Tokens.disabled-text : root.emphasized ? Tokens.on-accent : Tokens.strong-text;
+            color: !root.usable ? Tokens.disabled-text : root.emphasized ? Tokens.on-accent : Tokens.strong-text;
             font-size: 13px; horizontal-alignment: center; wrap: word-wrap;
         }
-        mouse := TouchArea { enabled: root.allowed; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+        mouse := TouchArea { enabled: root.usable; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
     }
 }
 component Tile inherits FocusScope {
     in property <string> title;
     in property <image> art;
+    in property <length> art-size: 72px;
     in property <bool> selected;
     callback invoked();
+    enabled: !InteractionGate.theme-confirm;
     accessible-role: button; accessible-label: root.title;
     focus-gained(reason) => { if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); } }
     key-pressed(event) => {
-        if (event.text == Key.Return || event.text == " ") { root.invoked(); return accept; }
+        if (!InteractionGate.theme-confirm && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
         return reject;
     }
     Rectangle {
@@ -55,7 +60,7 @@ component Tile inherits FocusScope {
         animate background { duration: Tokens.hover-duration; easing: ease-out; }
         Image {
             source: root.art;
-            width: min(parent.width - 16px, 72px); height: 72px;
+            width: min(parent.width - 16px, root.art-size); height: root.art-size;
             x: (parent.width - self.width)/2; y: 4px;
             image-fit: contain;
         }
@@ -69,8 +74,91 @@ component Tile inherits FocusScope {
             background: Tokens.accent; border-radius: 10px;
             Text { text: "✓"; color: Tokens.on-accent; font-size: 13px; font-weight: 700; horizontal-alignment: center; vertical-alignment: center; }
         }
-        mouse := TouchArea { mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+        mouse := TouchArea { enabled: !InteractionGate.theme-confirm; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
     }
+}
+component SwitchRow inherits FocusScope {
+    in property <string> title;
+    in property <string> detail;
+    in property <bool> checked;
+    in property <bool> allowed: true;
+    private property <bool> usable: root.allowed && !InteractionGate.theme-confirm;
+    in property <bool> compact: false;
+    callback invoked();
+    callback focus-observed();
+    accessible-role: button;
+    accessible-label: root.title + (root.checked ? " · 开启" : " · 关闭");
+    enabled: root.usable;
+    focus-gained(reason) => {
+        if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); }
+        root.focus-observed();
+    }
+    key-pressed(event) => {
+        if (root.usable && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
+        return reject;
+    }
+    Rectangle {
+        background: root.compact ? transparent : mouse.has-hover && root.usable ? Tokens.hover : Tokens.control;
+        border-width: root.has-focus ? 2px : root.compact ? 0px : Tokens.border-hairline;
+        border-color: root.has-focus ? Tokens.accent : Tokens.border;
+        border-radius: Tokens.radius-control;
+        animate background { duration: Tokens.hover-duration; }
+        Label {
+            x: root.compact ? 4px : 11px;
+            y: root.detail == "" ? 0px : 7px;
+            width: parent.width - (root.compact ? 48px : 83px);
+            height: root.detail == "" ? parent.height : 23px;
+            text: root.title; font-size: root.compact ? 11px : 13px;
+            font-weight: root.compact ? 400 : 500; color: root.usable ? Tokens.strong-text : Tokens.disabled-text;
+            wrap: word-wrap;
+        }
+        if root.detail != "" : Caption {
+            x: 11px; y: 32px; width: parent.width - 80px; height: parent.height - 38px;
+            text: root.detail; color: root.usable ? Tokens.secondary-text : Tokens.disabled-text; font-size: 11px;
+        }
+        Rectangle {
+            width: root.compact ? 30px : 38px; height: root.compact ? 17px : 22px;
+            x: parent.width - self.width - (root.compact ? 4px : 11px); y: (parent.height-self.height)/2;
+            border-radius: 12px;
+            background: !root.usable ? Tokens.border : root.checked ? Tokens.accent : Tokens.secondary-text;
+            animate background { duration: Tokens.hover-duration; }
+            Rectangle {
+                width: parent.height - 6px; height: self.width; y: 3px;
+                x: root.checked ? parent.width - self.width - 3px : 3px;
+                border-radius: self.width / 2; background: Tokens.on-accent;
+                animate x { duration: Tokens.hover-duration; easing: ease-out; }
+            }
+        }
+        mouse := TouchArea { enabled: root.usable; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+    }
+}
+component NavTab inherits FocusScope {
+    in property <string> title;
+    in property <bool> selected;
+    in property <bool> allowed: true;
+    callback invoked();
+    accessible-role: button; accessible-label: root.title;
+    enabled: root.allowed;
+    key-pressed(event) => {
+        if (root.allowed && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
+        return reject;
+    }
+    Rectangle {
+        background: root.selected ? Tokens.surface : mouse.has-hover && root.allowed ? Tokens.hover : Tokens.base-soft;
+        border-radius: Tokens.radius-control; border-width: root.selected || root.has-focus ? 1px : 0px;
+        border-color: root.has-focus ? Tokens.accent : Tokens.border;
+        Label { x: 6px; y: 0px; width: parent.width - 12px; height: root.allowed ? parent.height : 20px; text: root.title; font-weight: root.selected ? 600 : 400; color: root.allowed ? Tokens.strong-text : Tokens.disabled-text; horizontal-alignment: center; }
+        if root.selected : Rectangle { x: (parent.width - 28px)/2; width: 28px; y: parent.height - 4px; height: 3px; border-radius: 2px; background: Tokens.accent; }
+        if !root.allowed : Text { x: 0px; width: parent.width; y: 22px; height: 13px; text: "后续阶段"; font-size: 10px; color: Tokens.disabled-text; horizontal-alignment: center; }
+        mouse := TouchArea { enabled: root.allowed; mouse-cursor: pointer; clicked => { root.focus(); root.invoked(); } }
+    }
+}
+component InfoRow inherits Rectangle {
+    in property <string> title;
+    in property <string> detail;
+    background: Tokens.control; border-width: Tokens.border-hairline; border-color: Tokens.border; border-radius: Tokens.radius-control;
+    Label { x: 11px; y: 7px; width: parent.width - 22px; height: 22px; text: root.title; font-size: 13px; font-weight: 500; color: Tokens.strong-text; }
+    Caption { x: 11px; y: 30px; width: parent.width - 22px; height: parent.height - 34px; text: root.detail; font-size: 11px; }
 }
 component Card inherits Rectangle {
     in property <string> title;
@@ -83,7 +171,7 @@ component Card inherits Rectangle {
     if root.subtitle != "" : Caption { x: Tokens.spacing-lg; y: 44px; width: parent.width - 2*Tokens.spacing-lg; height: 20px; text: root.subtitle; }
 }
 export component SettingsWindow inherits Window {
-    title: "ChasePaw 设置 · 阶段一 / Slint";
+    title: "ChasePaw 设置 · 阶段二 / Slint";
     min-width: 820px; min-height: 500px;
     preferred-width: 1120px; preferred-height: 720px;
     default-font-family: "Microsoft YaHei UI"; default-font-size: Tokens.font-body;
@@ -99,6 +187,120 @@ export component SettingsWindow inherits Window {
     out property <float> scroll-pos: -viewport.content-y / 1px;
     out property <float> scroll-limit: max(0, (viewport.content-height - viewport.visible-height)/1px);
     out property <string> selected-key: root.pets[root.pet-index].key;
+    in-out property <int> page: 0;
+    in-out property <int> pointer-role: 0; // local PointerPreview.role, not a preference
+    in-out property <int> cursor-size: 32; // local preview DIP
+    in-out property <int> pointer-mode: 1; // Settings.pointer: Laser=0,System=1,SystemDot=2
+    in-out property <bool> theme-enabled: false; // chasepaw_cursor_theme, simulated acknowledged result
+    in-out property <bool> show-theme-confirm <=> InteractionGate.theme-confirm;
+    in-out property <bool> adaptive-shapes: true; // positional token #3; only Laser permits editing
+    in-out property <bool> enhanced: false;
+    in-out property <bool> auto-quiet: true;
+    in-out property <bool> sounds: true;
+    in-out property <bool> preview-paused: false;
+    in-out property <bool> pause-hotkey: false;
+    in-out property <bool> hide-capture: false;
+    in-out property <bool> cat-wand: false;
+    in-out property <bool> pawprints: false;
+    in-out property <bool> fun-actions: false;
+    in-out property <bool> advanced-text-avoidance: false;
+    in-out property <bool> contextual-drag: false;
+    in-out property <bool> tight-follow: false;
+    in-out property <bool> tight-sit: true;
+    in-out property <bool> tight-prone: true;
+    in-out property <bool> tight-wake: true;
+    in-out property <bool> tight-rest: false;
+    in-out property <bool> tight-dizzy: false;
+    in-out property <bool> tight-board: false;
+    in-out property <[image]> cursor-grid-images;
+    in-out property <image> cursor-preview-image;
+    in-out property <int> cursor-raster-px: 0;
+    in-out property <int> cursor-frame: 0;
+    in-out property <int> cursor-render-count: 0;
+    in-out property <int> cursor-grid-render-count: 0;
+    in-out property <int> cursor-hot-x: 0;
+    in-out property <int> cursor-hot-y: 0;
+    private property <image> empty-image;
+    out property <int> extra-mask: (root.pause-hotkey ? 1 : 0) + (root.hide-capture ? 2 : 0) + (root.cat-wand ? 4 : 0) + (root.pawprints ? 8 : 0) + (root.fun-actions ? 16 : 0) + (root.advanced-text-avoidance ? 32 : 0) + (root.contextual-drag ? 64 : 0);
+    out property <int> tight-mask: (root.tight-follow ? 1 : 0) + (root.tight-sit ? 2 : 0) + (root.tight-prone ? 4 : 0) + (root.tight-wake ? 8 : 0) + (root.tight-rest ? 16 : 0) + (root.tight-dizzy ? 32 : 0) + (root.tight-board ? 64 : 0);
+    out property <int> draft-mask: root.extra-mask + 128*root.tight-mask + (root.adaptive-shapes ? 16384 : 0) + (root.enhanced ? 32768 : 0) + (root.auto-quiet ? 65536 : 0) + (root.sounds ? 131072 : 0);
+    in-out property <int> applied-mask: 0;
+    private property <bool> applied-sounds: true;
+    out property <bool> draft-dirty: root.draft-mask != root.applied-mask;
+    out property <bool> tight-available: root.pet-index == 0 || root.pet-index == 1 || root.pet-index >= 12;
+    out property <bool> theme-suspended: root.theme-enabled && (root.pointer-mode != 1 || root.preview-paused);
+    out property <string> theme-status: !root.theme-enabled ? "主题关闭 · 预览不会替换系统指针" : root.theme-suspended ? "模拟暂挂 · 仅正常运行且为「系统指针」时生效" : "模拟启用 · 17 款整套主题（系统未改动）";
+    private property <length> pointer-panel-end: 150px + Math.ceil(17.0/root.pointer-cols)*88px + 98px;
+    out property <int> pointer-cols: root.panel-width-dip >= 640 ? 6 : 4;
+    out property <float> panel-width-dip: (viewport.visible-width - 9px)/1px;
+    out property <float> pointer-card-height-dip: root.pointer-panel-end/1px;
+    private property <[string]> cursor-names: ["普通选择","链接选择","忙碌","后台运行","不可用","精确选择","文本选择","帮助选择","手写","备用选择","垂直调整","水平调整","斜向 ↖↘","斜向 ↗↙","移动","位置选择","人员选择"];
+    private property <[string]> explanation-titles: ["短按 · 单爪","双击 · 双爪","长按 · 握球 / 推球","绕圈 · 眩晕倒地","文字区域 · 淡化"];
+    private property <[string]> explanation-details: ["主键短按松开，触发单爪动作。","遵循 Windows 系统双击节奏，触发双爪。","长按或拖动主键时进入握球状态；松开结束，具体动作随宠物而异。","连续画圈达到识别条件后触发眩晕倒地，再逐渐恢复跟随。","识别系统 I 形文字指针后，透明度降至原设置约 32%；离开后恢复。不读取文字内容。"];
+    private property <[string]> extra-titles: ["暂停快捷键 Ctrl+Alt+P","录屏时隐藏宠物","弹性逗猫棒","真实落脚爪印","原创生活动作（黑猫 / 橘猫）","增强文字与候选框避让","情境拖拽识别"];
+    private property <[string]> extra-details: ["快捷键冲突会在正式版报告。本窗口不注册快捷键。","适用 Windows 10 2004 及以上支持的捕获接口，不能阻止所有录屏或相机。","仅「系统指针」模式、主题关闭时显示；不移动点击位置。","黑猫实验：只在真实步态落脚点生成爪印，数量和寿命有界。","蓄力扑、舔爪洗脸、追尾、贴墙伸懒腰；其他宠物保持原动作。","增强文字与候选窗口避让，不读取文字、键盘或剪贴板。","区分可识别拖拽情境，无法确定时保留普通行为。"];
+    private property <[bool]> extra-values: [root.pause-hotkey,root.hide-capture,root.cat-wand,root.pawprints,root.fun-actions,root.advanced-text-avoidance,root.contextual-drag];
+    private property <[string]> tight-titles: ["启用紧密跟随","坐姿后直接跟随","趴姿后直接跟随","睡醒后跳过伸展和慢追","停步后就近休息","眩晕转圈时继续跟随","三花德文加快下板"];
+    private property <[bool]> tight-values: [root.tight-follow,root.tight-sit,root.tight-prone,root.tight-wake,root.tight-rest,root.tight-dizzy,root.tight-board];
+    private property <length> appearance-scroll: 0px;
+    private property <length> pointer-scroll: 0px;
+    private property <length> interaction-scroll: 0px;
+    callback refresh-cursor-art();
+    changed pointer-role => { root.refresh-cursor-art(); }
+    changed cursor-size => { root.refresh-cursor-art(); }
+    changed reduce-motion => { root.refresh-cursor-art(); }
+    changed preview-paused => { root.refresh-cursor-art(); }
+    Timer { interval: !root.reduce-motion && !root.preview-paused && (root.pointer-role == 2 || root.pointer-role == 3) ? 25ms : 250ms; running: root.page == 1; triggered => { root.refresh-cursor-art(); } }
+    function toggle-extra(i: int) {
+        if i==0 { root.pause-hotkey = !root.pause-hotkey; }
+        if i==1 { root.hide-capture = !root.hide-capture; }
+        if i==2 { root.cat-wand = !root.cat-wand; }
+        if i==3 { root.pawprints = !root.pawprints; }
+        if i==4 { root.fun-actions = !root.fun-actions; }
+        if i==5 { root.advanced-text-avoidance = !root.advanced-text-avoidance; }
+        if i==6 { root.contextual-drag = !root.contextual-drag; }
+    }
+    function toggle-tight(i: int) {
+        if root.tight-available && (i==0 || root.tight-follow) {
+            if i==0 { root.tight-follow = !root.tight-follow; }
+            if i==1 { root.tight-sit = !root.tight-sit; }
+            if i==2 { root.tight-prone = !root.tight-prone; }
+            if i==3 { root.tight-wake = !root.tight-wake; }
+            if i==4 { root.tight-rest = !root.tight-rest; }
+            if i==5 { root.tight-dizzy = !root.tight-dizzy; }
+            if i==6 { root.tight-board = !root.tight-board; }
+        }
+    }
+    function set-page(i: int) {
+        if i != root.page && i >= 0 && i <= 2 {
+            if root.page == 0 { root.appearance-scroll = viewport.content-y; }
+            if root.page == 1 { root.pointer-scroll = viewport.content-y; }
+            if root.page == 2 { root.interaction-scroll = viewport.content-y; }
+            root.page = i;
+            viewport.content-y = max(-max(0px,viewport.content-height - viewport.visible-height), min(0px,i==0 ? root.appearance-scroll : i==1 ? root.pointer-scroll : root.interaction-scroll));
+            root.status-line = i==0 ? "外观预览 · 未连接桌宠" : i==1 ? "指针预览 · 未连接系统" : "互动草稿 · 未连接桌宠";
+            root.refresh-cursor-art();
+        }
+    }
+    function open-theme-confirm() {
+        root.show-theme-confirm = true;
+        theme-cancel.focus();
+    }
+    function close-theme-confirm(confirmed: bool) {
+        root.show-theme-confirm = false;
+        if confirmed {
+            root.theme-enabled = true;
+            root.status-line = "已确认模拟启用 · 不改系统";
+        }
+    }
+    function restore-theme-preview() {
+        root.theme-enabled = false; root.pointer-mode = 1;
+        root.status-line = "模拟恢复系统指针 · 未改系统";
+    }
+    function apply-preview() {
+        root.applied-mask = root.draft-mask; root.applied-sounds = root.sounds;
+        root.status-line = "已应用本窗口演示值 · 无系统写入";
+    }
     private property <length> left-w: root.width < 940px ? 218px : 264px;
     private property <[string]> tabs: ["外观", "指针", "互动", "性能"];
     private property <[Art]> pets: [
@@ -119,26 +321,29 @@ export component SettingsWindow inherits Window {
         { name: "蓝灰英长", key: "longhair", img: @image-url("../assets/pet-14.png") },
     ];
     changed dark-mode => { Palette.color-scheme = root.dark-mode ? ColorScheme.dark : ColorScheme.light; }
-    init => { Palette.color-scheme = ColorScheme.dark; }
+    init => { Palette.color-scheme = ColorScheme.dark; root.applied-mask = root.draft-mask; }
     function reset-preview() {
         root.pet-index = 0; root.pet-size = 78; root.pet-opacity = 100; root.dark-mode = true;
-        root.status-line = "已恢复本窗口默认外观";
+        root.pointer-mode = 1; root.theme-enabled = false; root.adaptive-shapes = true;
+        root.enhanced = false; root.auto-quiet = true; root.sounds = true;
+        root.pause-hotkey = false; root.hide-capture = false; root.cat-wand = false;
+        root.pawprints = false; root.fun-actions = false; root.advanced-text-avoidance = false; root.contextual-drag = false;
+        root.tight-follow = false; root.tight-sit = true; root.tight-prone = true; root.tight-wake = true;
+        root.tight-rest = false; root.tight-dizzy = false; root.tight-board = false;
+        root.status-line = "已恢复本窗口默认值 · 草稿待应用";
     }
     Rectangle {
         x: 0px; y: 0px; width: parent.width; height: 72px; background: Tokens.base;
-        Image { x: 13px; y: 12px; width: 47px; height: 47px; source: root.pets[0].img; }
-        Text { x: 62px; y: 12px; height: 27px; text: "ChasePaw"; color: Tokens.strong-text; font-size: Tokens.font-title; font-weight: 700; }
-        Caption { x: 62px; y: 41px; text: "设置 · 外观原型 / 1"; }
+        Image { x: 12px; y: 16px; width: 34px; height: 34px; source: root.pets[0].img; }
+        Text { x: 48px; y: 15px; height: 24px; text: "ChasePaw"; color: Tokens.strong-text; font-size: 17px; font-weight: 700; }
+        Caption { x: 48px; y: 39px; width: 120px; height: 16px; text: "设置 · 原型 2"; font-size: 11px; }
         Rectangle {
-            x: root.left-w + 36px; y: 13px; height: 46px; width: root.width - self.x - 22px;
+            x: (parent.width-self.width)/2; y: 13px; height: 46px; width: min(560px,parent.width - 350px);
             background: Tokens.base-soft; border-radius: Tokens.radius-card;
-            for name[i] in root.tabs : Rectangle {
+            for name[i] in root.tabs : NavTab {
                 x: i * parent.width / 4 + 4px; y: 4px; width: parent.width / 4 - 8px; height: 38px;
-                background: i == 0 ? Tokens.surface : Tokens.base-soft; border-radius: Tokens.radius-control;
-                border-width: i == 0 ? 1px : 0px; border-color: Tokens.border;
-                Label { x: 6px; y: 0px; width: parent.width - 12px; height: i == 0 ? parent.height : 20px; text: name; font-weight: i==0 ? 600 : 400; color: i==0 ? Tokens.strong-text : Tokens.disabled-text; horizontal-alignment: center; }
-                if i == 0 : Rectangle { x: (parent.width - 28px)/2; width: 28px; y: parent.height - 4px; height: 3px; border-radius: 2px; background: Tokens.accent; }
-                if i != 0 : Text { x: 0px; width: parent.width; y: 22px; height: 13px; text: "后续阶段"; font-size: 10px; color: Tokens.disabled-text; horizontal-alignment: center; }
+                title: name; selected: i==root.page; allowed: i<=2 && !root.show-theme-confirm;
+                invoked => { root.set-page(i); }
             }
         }
         Rectangle { x: 18px; y: parent.height - 1px; width: parent.width - 36px; height: 1px; background: Tokens.border; }
@@ -146,14 +351,14 @@ export component SettingsWindow inherits Window {
     left := Rectangle {
         x: 18px; y: 86px; width: root.left-w; height: root.height - 158px;
         background: Tokens.surface; border-color: Tokens.border; border-width: 1px; border-radius: Tokens.radius-card;
-        Label { x: 14px; y: 11px; width: parent.width - 28px; height: 24px; text: "实时选择预览"; font-weight: 600; color: Tokens.strong-text; }
+        Label { x: 14px; y: 11px; width: parent.width - 28px; height: 24px; text: root.page == 1 ? "原始指针预览" : root.page == 2 ? "互动状态预览" : "实时选择预览"; font-weight: 600; color: Tokens.strong-text; }
         stage := Rectangle {
             x: 12px; y: 43px; width: parent.width - 24px; height: max(155px, parent.height - 192px);
             background: @linear-gradient(155deg, Tokens.stage-top, Tokens.stage-bottom);
             border-width: 1px; border-color: Tokens.border; border-radius: Tokens.radius-tile;
             Rectangle {
                 x: 10px; y: 10px; width: 80px; height: 23px; border-radius: 11px; background: Tokens.chip-bg;
-                Text { text: "即时更新"; font-size: 11px; color: Tokens.chip-text; vertical-alignment: center; horizontal-alignment: center; }
+                Text { text: root.preview-paused ? "预览暂停" : "即时更新"; font-size: 11px; color: Tokens.chip-text; vertical-alignment: center; horizontal-alignment: center; }
             }
             Image {
                 source: root.pets[root.pet-index].img;
@@ -164,20 +369,31 @@ export component SettingsWindow inherits Window {
                 animate width, height, x, y { duration: Tokens.select-duration; easing: ease-out; }
                 animate opacity { duration: Tokens.hover-duration; }
             }
-            Image { source: @image-url("../assets/cursor-00.png"); width: 46px; height: 46px; x: parent.width - 58px; y: 44px; image-fit: contain; }
-            Caption { x: 10px; y: parent.height - 26px; width: parent.width - 20px; height: 18px; text: "项目原始 Sit 渲染帧"; horizontal-alignment: center; }
+            Image {
+                source: root.page == 1 ? root.cursor-preview-image : @image-url("../assets/cursor-00.png");
+                width: root.page==1 ? root.cursor-size*1px : 46px; height: self.width;
+                x: parent.width - self.width - 12px; y: 44px; image-fit: contain; image-rendering: smooth;
+            }
+            Caption { x: 10px; y: parent.height - 26px; width: parent.width - 20px; height: 18px; text: root.page==1 ? "原矢量直接栅格 · 仅预览" : "项目原始 Sit 渲染帧"; horizontal-alignment: center; }
         }
-        Text { x: 14px; y: stage.y+stage.height+13px; width: parent.width - 28px; height: 26px; text: root.pets[root.pet-index].name; font-size: 18px; font-weight: 600; color: Tokens.strong-text; horizontal-alignment: center; }
-        Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width - 28px; height: 20px; text: "尺寸 \{root.pet-size} · 透明度 \{Math.round(root.pet-opacity)}%"; horizontal-alignment: center; }
-        Rectangle { x: 16px; y: stage.y+stage.height+68px; width: parent.width - 32px; height: 1px; background: Tokens.border; }
-        Caption { x: 16px; y: stage.y+stage.height+80px; width: parent.width - 32px; height: 38px; text: root.status-line; horizontal-alignment: center; }
+        Text { x: 14px; y: stage.y+stage.height+13px; width: parent.width - 28px; height: 26px; text: root.page==1 ? root.cursor-names[root.pointer-role] : root.pets[root.pet-index].name; font-size: 18px; font-weight: 600; color: Tokens.strong-text; horizontal-alignment: center; }
+        Caption { x: 14px; y: stage.y+stage.height+42px; width: parent.width - 28px; height: 20px; text: root.page==1 ? "\{root.cursor-size} DIP · \{root.cursor-raster-px}px" : (root.pet-size==55 ? "小" : root.pet-size==78 ? "中" : "大")+" · 透明度 \{Math.round(root.pet-opacity)}%"; horizontal-alignment: center; }
+        if root.page != 2 : Rectangle { x: 16px; y: stage.y+stage.height+68px; width: parent.width - 32px; height: 1px; background: Tokens.border; }
+        if root.page == 2 : Action { x: 12px; y: stage.y+stage.height+65px; width: (parent.width-30px)/2; height: 30px;
+            label: "试听（演示）"; allowed: root.sounds && root.applied-sounds && !root.preview-paused;
+            invoked => { root.status-line = "试听仅示意 · 未播放实际音效"; }
+        }
+        if root.page == 2 : Action { x: (parent.width+6px)/2; y: stage.y+stage.height+65px; width: (parent.width-30px)/2; height: 30px;
+            label: root.preview-paused ? "继续预览" : "暂停预览"; invoked => { root.preview-paused = !root.preview-paused; root.status-line = root.preview-paused ? "模拟暂停" : "模拟继续"; }
+        }
+        Caption { x: 16px; y: stage.y+stage.height+(root.page==2 ? 99px : 80px); width: parent.width - 32px; height: root.page==2 ? 21px : 38px; text: root.status-line; horizontal-alignment: center; }
         Caption { x: 16px; y: parent.height - 24px; width: parent.width - 32px; height: 16px; text: "本地演示 · 不改系统"; horizontal-alignment: center; }
     }
     viewport := ScrollView {
         x: root.left-w + 36px; y: 86px; width: root.width - self.x - 20px; height: root.height - 158px;
-        content-width: self.visible-width; content-height: 700px;
+        content-width: self.visible-width; content-height: root.page==0 ? 700px : root.page==1 ? root.pointer-panel-end+226px : 1542px;
         horizontal-scrollbar-policy: always-off; vertical-scrollbar-policy: as-needed;
-        Rectangle {
+        if root.page==0 : Rectangle {
             x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 700px;
             Card { x: 0px; y: 0px; width: parent.width; height: 410px; title: "动物伙伴 · 15 款"; subtitle: "选择动物，左侧立即更新预览";
                 for pet[i] in root.pets : Tile {
@@ -193,7 +409,7 @@ export component SettingsWindow inherits Window {
                 Label { x: 16px; y: 76px; width: 94px; height: 36px; text: "宠物尺寸"; }
                 for sz[i] in [55,78,116] : Action {
                     x: 120px+i*(parent.width - 136px)/3; y: 76px; width: (parent.width - 136px)/3 - 6px; height: 36px;
-                    label: "\{sz}"; selected: root.pet-size == sz; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.pet-size = sz; }
+                    label: sz==55 ? "小" : sz==78 ? "中" : "大"; selected: root.pet-size == sz; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.pet-size = sz; }
                 }
                 Label { x: 16px; y: 128px; width: 94px; height: 34px; text: "透明度"; }
                 Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; }
@@ -204,25 +420,125 @@ export component SettingsWindow inherits Window {
                 Caption { x: 16px; y: 235px; width: parent.width - 32px; text: "生产版界面跟随 Windows；这里的主题切换仅用于视觉验收。"; font-size: 11px; }
             }
         }
+        if root.page==1 : Rectangle {
+            width: viewport.visible-width - 9px; height: root.pointer-panel-end + 226px; x: 0px; y: 0px;
+            Card { x: 0px; y: 0px; width: parent.width; height: root.pointer-panel-end; title: "主题指针套装 · 17 种"; subtitle: "角色点选只更新左侧预览。主题开关应用整套（模拟）。";
+                SwitchRow { x: 14px; y: 70px; width: parent.width - 211px; height: 42px; title: "使用 ChasePaw 指针主题"; checked: root.theme-enabled; allowed: !root.show-theme-confirm;
+                    invoked => { if root.theme-enabled { root.theme-enabled = false; root.status-line = "模拟关闭主题 · 模式保持不变"; } else { root.open-theme-confirm(); } }
+                }
+                Action { x: parent.width - 184px; y: 70px; width: 170px; height: 42px; label: "一键恢复系统指针"; allowed: !root.show-theme-confirm; invoked => { root.restore-theme-preview(); } }
+                Caption { x: 16px; y: 118px; width: parent.width - 32px; height: 26px; text: root.theme-status; color: root.theme-enabled && !root.theme-suspended ? Tokens.chip-text : Tokens.secondary-text; }
+                for name[i] in root.cursor-names : Tile {
+                    x: 14px + Math.mod(i,root.pointer-cols)*((parent.width - 28px - (root.pointer-cols - 1)*8px)/root.pointer-cols+8px);
+                    y: 150px + Math.floor(i/root.pointer-cols)*88px;
+                    width: (parent.width - 28px - (root.pointer-cols - 1)*8px)/root.pointer-cols; height: 80px;
+                    title: name; art: root.cursor-grid-images.length > i ? root.cursor-grid-images[i] : root.empty-image;
+                    art-size: 48px; selected: i==root.pointer-role;
+                    invoked => { root.pointer-role = i; root.refresh-cursor-art(); root.status-line = "仅预览该角色 · 不替换系统"; }
+                }
+                Label { x: 16px; y: parent.height - 85px; width: 130px; height: 36px; text: "预览尺寸（DIP）"; }
+                for size[i] in [32,48,64] : Action {
+                    x: 150px+i*(parent.width - 166px)/3; y: parent.height - 85px;
+                    width: (parent.width - 166px)/3 - 6px; height: 36px;
+                    label: "\{size} DIP"; selected: root.cursor-size==size; focus-observed => { root.focus-probe-tag = "cursor-size-\{size}"; }
+                    invoked => { root.cursor-size=size; root.refresh-cursor-art(); }
+                }
+                Caption { x: 16px; y: parent.height - 38px; width: parent.width - 32px; height: 29px; text: "32 / 48 / 64 DIP 按渲染比例直接由原矢量生成；不改变 Windows 指针尺寸。"; font-size: 11px; }
+            }
+            Card { x: 0px; y: root.pointer-panel-end + 14px; width: parent.width; height: 198px; title: "指针与显示"; subtitle: "真实模式共三种；主题独立，不是第四种模式。";
+                Label { x: 16px; y: 74px; width: 108px; height: 36px; text: "指针模式"; }
+                for name[i] in ["激光光标","系统指针","系统 + 红点"] : Action {
+                    x: 128px+i*(parent.width - 144px)/3; y: 74px; width: (parent.width - 144px)/3 - 6px; height: 36px;
+                    label: name; selected: root.pointer-mode==i; allowed: !root.show-theme-confirm;
+                    invoked => { root.pointer-mode=i; root.status-line = "已切换演示指针模式"; }
+                }
+                SwitchRow { x: 14px; y: 124px; width: parent.width - 28px; height: 58px; title: "自适应指针形状"; detail: "仅激光光标模式可修改，其他模式保留选项。点击应用预览后提交本窗口草稿。";
+                    checked: root.adaptive-shapes; allowed: root.pointer-mode==0;
+                    invoked => { root.adaptive-shapes = !root.adaptive-shapes; }
+                }
+            }
+        }
+        if root.page==2 : Rectangle {
+            x: 0px; y: 0px; width: viewport.visible-width - 9px; height: 1542px;
+            Card { x: 0px; y: 0px; width: parent.width; height: 462px; title: "互动增强 · 实验";
+                subtitle: "底栏「互动增强」为总开关；下方是现有动作说明。";
+                for name[i] in root.explanation-titles : InfoRow {
+                    x: 14px; y: 73px + i*70px; width: parent.width - 28px; height: 64px;
+                    title: name; detail: root.explanation-details[i];
+                }
+                Caption { x: 16px; y: 429px; width: parent.width - 32px; height: 24px; text: "没有逐动作独立开关或文字淡化比例设置。"; font-size: 11px; }
+            }
+            Card { x: 0px; y: 476px; width: parent.width; height: 590px; title: "新增互动 · 可选实验";
+                subtitle: "全部默认关闭，独立于互动增强总开关；点击应用预览提交草稿。";
+                for name[i] in root.extra-titles : SwitchRow {
+                    x: 14px; y: 74px + i*72px; width: parent.width - 28px; height: 64px; title: name; detail: root.extra-details[i]; checked: root.extra-values[i];
+                    focus-observed => { root.focus-probe-tag = "extra-\{i}"; }
+                    invoked => { root.toggle-extra(i); }
+                }
+            }
+            Card { x: 0px; y: 1080px; width: parent.width; height: 448px; title: "紧密跟随"; subtitle: root.tight-available ? "当前动物支持紧密跟随；关闭总开关会保留子项设置。" : "当前动物不支持紧密跟随；原有设置值保留。";
+                Caption { x: 16px; y: 65px; width: parent.width - 32px; height: 38px; text: "支持黑猫、橘猫、银渐层、三花德文、蓝灰英长；其他宠物保留原跟随流程。"; }
+                for name[i] in root.tight-titles : SwitchRow {
+                    x: i==0 ? 14px : 26px; y: 106px + i*46px; width: parent.width - (i==0 ? 28px : 40px); height: 40px;
+                    title: name; checked: root.tight-values[i]; allowed: root.tight-available && (i==0 || root.tight-follow);
+                    focus-observed => { root.focus-probe-tag = "tight-\{i}"; }
+                    invoked => { root.toggle-tight(i); }
+                }
+            }
+        }
     }
     Rectangle {
         x: 0px; y: parent.height - 58px; width: parent.width; height: 58px; background: Tokens.surface;
         Rectangle { x: 0px; y: 0px; width: parent.width; height: 1px; background: Tokens.border; }
-        Text { x: 18px; y: 9px; height: 19px; text: "阶段 1 / 4　外观"; font-weight: 600; font-size: 13px; color: Tokens.strong-text; }
-        Caption { x: 18px; y: 30px; height: 18px; width: parent.width - 350px; text: "仅原型 · 不写配置 · 其他页面等待验收"; }
+        SwitchRow { x: 14px; y: 10px; width: 108px; height: 38px; title: "互动增强"; checked: root.enhanced; compact: true; invoked => { root.enhanced = !root.enhanced; } }
+        SwitchRow { x: 124px; y: 10px; width: 108px; height: 38px; title: "自动静默"; checked: root.auto-quiet; compact: true; invoked => { root.auto-quiet = !root.auto-quiet; } }
+        SwitchRow { x: 234px; y: 10px; width: 78px; height: 38px; title: "音效"; checked: root.sounds; compact: true; invoked => { root.sounds = !root.sounds; } }
+        Text { x: 324px; y: 9px; height: 19px; text: "阶段 2 / 4 · " + root.tabs[root.page]; font-weight: 600; font-size: 12px; color: Tokens.strong-text; }
+        Caption { x: 324px; y: 30px; height: 18px; width: parent.width - 636px; text: root.draft-dirty ? "演示草稿待应用" : "本地预览 · 不写配置"; font-size: 11px; }
         Action { x: parent.width - 298px; y: 10px; width: 70px; height: 38px; label: "关于"; invoked => { root.show-about = true; } }
         Action { x: parent.width - 220px; y: 10px; width: 106px; height: 38px; label: "恢复默认"; invoked => { root.reset-preview(); } }
-        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; invoked => { root.status-line = "已应用演示外观 · 无系统写入"; } }
+        Action { x: parent.width - 106px; y: 10px; width: 88px; height: 38px; label: "应用预览"; emphasized: true; invoked => { root.apply-preview(); } }
     }
     if root.show-about : Rectangle {
         x: 0px; y: 0px; width: parent.width; height: parent.height; background: #00000080;
         TouchArea {}
         Rectangle {
             width: min(520px,parent.width - 60px); height: 305px; background: Tokens.surface; border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
-            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: "关于 ChasePaw · 阶段一"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
+            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: "关于 ChasePaw · 阶段二"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
             Caption { x: 22px; y: 58px; width: parent.width - 44px; height: 94px; text: "原型使用 Rust + Slint 1.19.1（winit / software），Windows 原生窗口。Mica 相似静态材质，不是 DWM Mica。原始猫角色及动画引擎：@bitan_builds · catcursor.space。"; }
             AboutSlint { x: 22px; y: 151px; width: parent.width - 44px; height: 84px; }
             Action { x: parent.width - 108px; y: parent.height - 55px; width: 90px; height: 38px; label: "关闭"; invoked => { root.show-about = false; } }
+        }
+    }
+    theme-overlay := FocusScope {
+        visible: root.show-theme-confirm; enabled: root.show-theme-confirm;
+        focus-on-click: false; focus-on-tab-navigation: false;
+        x: 0px; y: 0px; width: parent.width; height: parent.height;
+        capture-key-pressed(event) => {
+            if event.text == Key.Escape { root.close-theme-confirm(false); return accept; }
+            if event.text == Key.Tab {
+                if theme-cancel.has-focus { theme-yes.focus(); } else { theme-cancel.focus(); }
+                return accept;
+            }
+            return reject;
+        }
+        Rectangle { background: #00000080; TouchArea { scroll-event(event) => { return accept; } } }
+        Rectangle {
+            width: min(520px,parent.width - 60px); height: 224px; background: Tokens.surface;
+            border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
+            Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: "启用整套主题指针 · 模拟"; font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
+            Caption { x: 22px; y: 56px; width: parent.width - 44px; height: 104px;
+                text: "正式功能会在系统指针模式下替换全部 17 种光标，并保存原指针方案。可随时一键恢复。"+(root.pointer-mode != 1 ? "\n当前模式不变，主题保持暂挂。" : "")+"\n本原型仅模拟确认结果，不访问系统指针或配置。"; }
+            theme-cancel := Action { x: parent.width - 220px; y: parent.height - 55px; width: 92px; height: 38px;
+                label: "取消"; modal-action: true; allowed: root.show-theme-confirm;
+                focus-observed => { root.focus-probe-tag = "theme-cancel"; }
+                invoked => { root.close-theme-confirm(false); }
+            }
+            theme-yes := Action { x: parent.width - 120px; y: parent.height - 55px; width: 102px; height: 38px;
+                label: "确认演示"; emphasized: true; modal-action: true; allowed: root.show-theme-confirm;
+                focus-observed => { root.focus-probe-tag = "theme-yes"; }
+                invoked => { root.close-theme-confirm(true); }
+            }
         }
     }
 }
