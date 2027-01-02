@@ -1,0 +1,46 @@
+name: QA · Stage 3 actual normal editor UI + known released core
+on:
+  push:
+    branches: [qa/slint-stage3-normal-editor]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  normal-editor:
+    if: github.ref == 'refs/heads/qa/slint-stage3-normal-editor'
+    runs-on: windows-2025
+    timeout-minutes: 16
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Replace with exact frozen final Stage 3 run before pushing this QA branch.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ChasePaw-Slint-Stage3-Settings-Win-x64
+          path: stage3-source-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 53322904813
+          repository: snowmanwa/ChasePaw
+      - name: Actual normal editor and exact released v1.4.1 unmodified EXE
+        shell: pwsh
+        timeout-minutes: 10
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -ItemType Directory evidence-normal-editor).FullName
+          "Stage3 source run 53322904813, commit 7bdd69669d16f037a25a02ea71b4ba805572cf56; core exact public release v1.4.1" | Set-Content "$out/source.txt"
+          $editor=(Resolve-Path -LiteralPath 'stage3-source-artifact/ChasePaw-Slint-Stage3-Settings-x64.exe').Path
+          if((Get-FileHash $editor).Hash.ToLowerInvariant() -ne '81a9a66e7c6123b315add369aadb139d3e7b3640fb0541c314871386088a9675'){throw 'exact editor artifact identity mismatch'}
+          $core="$env:RUNNER_TEMP/ChasePaw-v1.4.1-Windows-x64.exe"
+          Invoke-WebRequest 'https://github.com/snowmanwa/ChasePaw/releases/download/v1.4.1/ChasePaw-v1.4.1-Windows-x64.exe' -OutFile $core
+          if((Get-FileHash $core).Hash.ToLowerInvariant() -ne 'fa625ed12fc348d4f3269bd74fd7fba4e5d7e62089d6fda60382c71e535cc393'){throw 'published core hash differs'}
+          ./.github/qa/run-slint-stage3-normal-ui.ps1 -EditorExe $editor -CoreExe $core -Out $out/test
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: slint-stage3-actual-normal-editor-evidence
+          path: evidence-normal-editor/
+          retention-days: 14
+          if-no-files-found: error
+
