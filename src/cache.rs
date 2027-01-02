@@ -787,19 +787,33 @@ impl Drop for FrameCache{fn drop(&mut self){for handle in self.retiring.drain(..
  }
  #[test]fn old_magic_rejected_even_on_same_path(){
   let t=Target::new(14,0.275).unwrap();
-  for (label,magic) in [("v7",b"CCRP0007"),("v8",b"CCRP0008")]{
+  // Exercise the actual magic check, not an earlier truncated-header check:
+  // use an otherwise valid current-length header, then replace only magic.
+  for (label,magic) in [("v7",b"CCRP0007"),("v8",b"CCRP0008"),("v9",LEGACY_MAGIC)]{
    let p=std::env::temp_dir().join(format!("catcursor-cache-old-{label}-{}-{:?}.ccrp",std::process::id(),std::thread::current().id()));
-   let mut f=OpenOptions::new().write(true).create_new(true).open(&p).unwrap();f.write_all(magic).unwrap();write_u32(&mut f,14).unwrap();write_u64(&mut f,t.scale).unwrap();write_u32(&mut f,frame_ids(14).len() as u32).unwrap();drop(f);
-   let original=fs::read(&p).unwrap();let bad=inspect(&p,t).err().unwrap();assert_eq!(fs::read(&p).unwrap(),original);
+   let mut f=OpenOptions::new().write(true).create_new(true).open(&p).unwrap();
+   write_header(&mut f,t,frame_ids(t.coat).len()).unwrap();f.seek(SeekFrom::Start(0)).unwrap();f.write_all(magic).unwrap();drop(f);
+   let original=fs::read(&p).unwrap();assert_eq!(original.len() as u64,HEADER_BYTES);
+   let bad=inspect(&p,t).err().unwrap();assert_eq!(fs::read(&p).unwrap(),original);
    fs::remove_file(&p).unwrap();assert_eq!(bad,"unsupported cache header");
   }
  }
- #[test]fn cache_v9_digest_must_match_even_on_same_path(){
+ #[test]fn truncated_legacy_header_is_rejected_and_preserved(){
+  let t=Target::new(14,0.275).unwrap();
+  let p=std::env::temp_dir().join(format!("catcursor-cache-short-old-{}-{:?}.ccrp",std::process::id(),std::thread::current().id()));
+  let mut f=OpenOptions::new().write(true).create_new(true).open(&p).unwrap();f.write_all(b"CCRP0007").unwrap();write_u32(&mut f,14).unwrap();write_u64(&mut f,t.scale).unwrap();write_u32(&mut f,frame_ids(14).len() as u32).unwrap();drop(f);
+  let original=fs::read(&p).unwrap();assert_eq!(original.len(),24);
+  let bad=inspect(&p,t).err().unwrap();assert_eq!(fs::read(&p).unwrap(),original);
+  fs::remove_file(&p).unwrap();assert_eq!(bad,"invalid cache length");
+ }
+ #[test]fn cache_v10_digest_must_match_even_on_same_path(){
   let p=std::env::temp_dir().join(format!("catcursor-cache-foreign-digest-{}-{:?}.ccrp",std::process::id(),std::thread::current().id()));
   let t=Target::new(0,0.275).unwrap();let mut f=OpenOptions::new().write(true).create_new(true).open(&p).unwrap();
-  write_header(&mut f,t,frame_ids(t.coat).len()).unwrap();f.seek(SeekFrom::Start(24)).unwrap();f.write_all(&[b'0';64]).unwrap();drop(f);
-  assert_eq!(fs::metadata(&p).unwrap().len(),HEADER_BYTES);
-  let bad=inspect(&p,t).err().unwrap();fs::remove_file(&p).unwrap();assert_eq!(bad,"cache pack identity mismatch");
+  write_header(&mut f,t,frame_ids(t.coat).len()).unwrap();f.seek(SeekFrom::Start(24)).unwrap();
+  let other=Target::new(1,0.275).unwrap();assert_ne!(other.digest,t.digest);f.write_all(&other.digest).unwrap();drop(f);
+  let original=fs::read(&p).unwrap();assert_eq!(original.len() as u64,HEADER_BYTES);
+  let bad=inspect(&p,t).err().unwrap();assert_eq!(fs::read(&p).unwrap(),original);
+  fs::remove_file(&p).unwrap();assert_eq!(bad,"cache animal/renderer identity mismatch");
  }
  #[test]fn gait_pose_lookup_is_pure(){let c=FrameCache::new();for coat in 0..15u8{
   let id=(coat as u32)<<12;let p=c.gait_pose(id,0.275).unwrap();assert!(p.iter().all(|v|v.is_finite()),"coat {coat}");

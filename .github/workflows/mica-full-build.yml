@@ -1,7 +1,7 @@
 name: ChasePaw Mica full candidate (persistent cache + isolated bake) (native Rust QA, no release)
 on:
   push:
-    branches: ['qa/mica-full-candidate']
+    branches: ['qa/mica-full-regression']
     paths:
       - 'src/**'
       - 'Cargo.toml'
