@@ -92,6 +92,9 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 q.notes.push(format!("startup_to_first_readback_request_ms={:.2}",process_start.elapsed().as_secs_f64()*1000.0));
                 q.notes.push(format!("physical_window={}x{} scale={} logical={}x{} override={} reduce_motion={}",ui.window().size().width,ui.window().size().height,ui.window().scale_factor(),w,h,std::env::var("SLINT_SCALE_FACTOR").unwrap_or_else(|_|"none".into()),ui.get_reduce_motion()));
                 expect(&mut q,"real visible native window",ui.window().is_visible());
+                if let Ok(v)=std::env::var("SLINT_SCALE_FACTOR") {
+                    if let Ok(expected)=v.parse::<f32>() {expect(&mut q,"actual Slint scale matches override",(ui.window().scale_factor()-expected).abs()<0.01);}
+                }
                 expect(&mut q,"dark default",ui.get_dark_mode());
                 expect(&mut q,"appearance is scrollable",ui.get_scroll_limit()>24.0);
                 snap(&mut q,&ui,&d,"01-dark-appearance-top");
@@ -109,9 +112,16 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             }
             3 if t>=1320=>{
                 let final_pos=ui.get_scroll_pos();let first=q.samples.first().map(|a|a.1).unwrap_or(0.);
-                let interiors=q.samples.iter().filter(|(_,p)|*p>first+0.5 && *p<final_pos-0.5).count();
+                let mut distinct=q.samples.iter().filter(|(_,p)|*p>first+0.5 && *p<final_pos-0.5).map(|(_,p)|(*p*2.).round() as i32).collect::<Vec<_>>();
+                distinct.sort_unstable();distinct.dedup();let interiors=distinct.len();
+                let first_change=q.samples.iter().find(|(_,p)|*p>first+0.5).map(|(ms,_)|*ms);
+                let settle=q.samples.iter().find(|(_,p)|*p>first+0.5 && (final_pos-*p).abs()<0.5).map(|(ms,_)|*ms);
+                let max_jump=q.samples.windows(2).fold(0.0f32,|v,w|v.max((w[1].1-w[0].1).abs()));
+                let monotonic=q.samples.windows(2).all(|w|w[1].1+0.5>=w[0].1);
                 expect(&mut q,"wheel scroll moves real scene",final_pos>first+20.);
-                q.notes.push(format!("wheel initial={first:.3} final={final_pos:.3} sampled_intermediate={interiors}; scene offset samples not DWM presents"));
+                expect(&mut q,"single wheel moves 48 DIP",(final_pos-first-48.).abs()<1.5);
+                expect(&mut q,"wheel motion monotonic",monotonic);
+                q.notes.push(format!("wheel initial={first:.3} final={final_pos:.3} distinct_intermediate={interiors} first_change_ms={first_change:?} settle_ms={settle:?} max_adjacent_jump_dip={max_jump:.3}; scene offset samples not DWM presents"));
                 if !ui.get_reduce_motion(){expect(&mut q,"multiple intermediate offsets (motion allowed)",interiors>=2);}
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("scroll-offset.csv"),csv);
@@ -162,10 +172,21 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             }
             12 if t>=4200=>{
                 q.notes.push(format!("resized physical={}x{} scale={}",ui.window().size().width,ui.window().size().height,ui.window().scale_factor()));
+                expect(&mut q,"compact resize reaches requested logical bounds",(w-840.).abs()<3.0&&(h-560.).abs()<3.0);
                 snap(&mut q,&ui,&d,"07-compact-resized");
+                click(&ui,left+14.0+1.5*(panel-72.0)/5.0+11.0,86.0+76.0+49.0);
                 q.step+=1;
             }
-            13 if t>=4500=>{
+            13 if t>=4480=>{
+                expect(&mut q,"compact view animal card still works",ui.get_pet_index()==1);
+                wheel(&ui,-48.0);q.step+=1;
+            }
+            14 if t>=4950=>{
+                expect(&mut q,"compact view scroll still works",ui.get_scroll_pos()>20.0);
+                snap(&mut q,&ui,&d,"08-compact-scrolled");
+                q.step+=1;
+            }
+            15 if t>=5200=>{
                 let mut report=String::from("Stage 1 native Winit scene QA. Renderer readbacks only.\n");
                 for (n,ok) in &q.checks {report.push_str(&format!("{} {n}\n",if *ok {"PASS"}else{"FAIL"}));}
                 for v in &q.notes{report.push_str(v);report.push('\n');}
@@ -176,7 +197,7 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
     });
     ui.show()?;slint::run_event_loop()?;drop(timer);ui.hide()?;
     let q=state.borrow();
-    if q.step<14 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
+    if q.step<16 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
     Ok(())
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{

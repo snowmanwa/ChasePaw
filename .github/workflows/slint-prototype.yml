@@ -24,6 +24,14 @@ jobs:
           rustup target add x86_64-pc-windows-msvc
           rustc -Vv
           cargo -V
+      - uses: actions/cache/restore@v4
+        id: rust-prototype-cache
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            prototype/slint-settings/target
+          key: slint-stage1-win-x64-rust196-${{ hashFiles('prototype/slint-settings/Cargo.toml') }}
       - name: Build isolated AOT native executable
         run: |
           cargo generate-lockfile
@@ -33,7 +41,17 @@ jobs:
           cargo tree --locked --target x86_64-pc-windows-msvc -e normal,build --prefix none --format "{p}|{l}" | Sort-Object -Unique | Set-Content -Encoding utf8 active-dependency-licenses.txt
           $bad = Get-Content active-dependency-licenses.txt | Where-Object { $_ -match '\|.*GPL' -and $_ -notmatch '(^|[^A-Za-z])MIT([^A-Za-z]|$)|Apache|BSD|ISC|Zlib|Unicode|Unlicense|LicenseRef-Slint-Royalty-free' }
           if($bad){$bad;throw 'Unexpected license with GPL and no permissive/Slint royalty-free option; review required'}
+          New-Item -ItemType Directory -Force output | Out-Null
+          Copy-Item runtime-graph.txt,active-dependency-licenses.txt,Cargo.lock,cargo-metadata.json output/
           cargo build --release --locked --target x86_64-pc-windows-msvc
+      - uses: actions/cache/save@v4
+        if: always() && steps.rust-prototype-cache.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            prototype/slint-settings/target
+          key: slint-stage1-win-x64-rust196-${{ hashFiles('prototype/slint-settings/Cargo.toml') }}
       - name: Package prototype and license notices
         run: |
           New-Item -ItemType Directory -Force output | Out-Null
