@@ -21,7 +21,7 @@ def analyze_case(d,c):
     timers=[e for e in ev if e['kind']==0 and e['message']==0x113 and e['timer_id']==4]
     start,end,maximum,px0,px1,a0,a1,dpi=ints(c,'scroll_start scroll_end scroll_max offset_start_px offset_end_px anchors_start anchors_end layout_dpi')
     scenario=c['scenario'];anim=c['anim_override']=='1'
-    endpoint=start if scenario in ('steady','reverse') else min(maximum,start+48)
+    endpoint=start if scenario in ('steady','reverse','mixed','paced100','paced50') else min(maximum,start+48)
     expected_px=px0+round((endpoint-start)*dpi/96)
     notch=48*dpi/96
     origin=posts[0]['enqueue_us'] if posts else 0
@@ -45,17 +45,17 @@ def analyze_case(d,c):
     # For a reverse fixture, require visible outward progress BEFORE second
     # queued message and a completed visible retreat AFTER it. No state-only proof.
     reverse_visible=False;reverse_ms=None
-    if scenario=='reverse' and len(posts)==2:
-        anchor=[e['offset_px'] for e in changed if e['end_us']<posts[1]['enqueue_us']]
+    if scenario in ('reverse','mixed') and len(posts) in (2,3):
+        anchor=[e['offset_px'] for e in changed if e['end_us']<posts[-1]['enqueue_us']]
         before=max([px0]+anchor)
-        after=[e for e in changed if e['end_us']>=posts[1]['enqueue_us'] and e['offset_px']<before-1]
+        after=[e for e in changed if e['end_us']>=posts[-1]['enqueue_us'] and e['offset_px']<before-1]
         reverse_visible=before>px0+1 and reversal and bool(after)
-        if after:reverse_ms=elapsed(after[0]['end_us'],posts[1]['enqueue_us'])
+        if after:reverse_ms=elapsed(after[0]['end_us'],posts[-1]['enqueue_us'])
     if c['backdrop_start']!=c['backdrop_active']:
         status='MATERIAL_CHANGED'
     elif c['high_contrast']=='true' and c['backdrop_active']=='true':
         status='HIGH_CONTRAST_FAIL'
-    elif maximum<=0 or scenario in ('single','reverse') and maximum<48:
+    elif maximum<=0 or scenario in ('single','reverse','mixed','paced100','paced50') and maximum<48:
         status='NO_SCROLL_RANGE'
     elif not delivery or not posts:
         status='DELIVERY_UNVERIFIED'
@@ -75,17 +75,21 @@ def analyze_case(d,c):
         if status!='PASS_CPU_PATH':smooth='UNVERIFIED'
         elif c['high_contrast']=='true':smooth='HIGH_CONTRAST_OVERRIDE_BLOCKED'
         elif not anim:smooth='IMMEDIATE_FALLBACK' if interiors==0 and max(steps,default=0)>=notch-2 else 'DISABLED_MOTION_FAIL'
-        elif interiors>=2 and monotonic_single and max(steps,default=0)<notch*.75 and first_ms is not None and first_ms<=100 and settle_ms is not None and settle_ms<=240:
+        elif interiors>=2 and monotonic_single and max(steps,default=0)<notch*.75 and first_ms is not None and first_ms<=50 and settle_ms is not None and settle_ms<=240:
             smooth='SMOOTH_HWND_PAINT_PATH'
         elif interiors==0 and max(steps,default=0)>=notch-2:smooth='IMMEDIATE_WHEEL'
         else:smooth='SMOOTH_PATH_FAIL'
-    elif scenario=='reverse':
+    elif scenario in ('paced100','paced50'):
         if status!='PASS_CPU_PATH':smooth='UNVERIFIED'
-        elif reverse_visible and reverse_ms is not None and reverse_ms<=100 and settle_ms is not None and settle_ms<=240:smooth='REVERSAL_VISIBLE'
+        elif len(changed)>=len(posts)*1.5 and max(steps,default=0)<notch*.8:smooth='PACED_SMOOTH_HWND_PAINT_PATH'
+        else:smooth='PACED_IMMEDIATE_OR_SKIPPED'
+    elif scenario in ('reverse','mixed'):
+        if status!='PASS_CPU_PATH':smooth='UNVERIFIED'
+        elif reverse_visible and reverse_ms is not None and reverse_ms<=50 and settle_ms is not None and settle_ms<=240:smooth='MIXED_NET_ZERO_VISIBLE' if scenario=='mixed' else 'REVERSAL_VISIBLE'
         else:smooth='REVERSE_PATH_UNVERIFIED'
     wall,cpu0,cpu1=ints(c,'wall_us cpu_100ns_pre cpu_100ns_post')
     return dict(**c,result=status,smooth_result=smooth,dwm_present_frame_timing='UNMEASURED',display_mica_verification='UNVERIFIED_HOSTED',posts=len(posts),dispatched=len(wheel),
-        main_wm_paint=len(main),panel_wm_paint=len(panel),child_wm_paint=len(child),animation_timer_ticks=len(timers),
+        main_wm_paint=len(main),panel_wm_paint=len(panel),child_wm_paint=len(child),animation_timer_ticks=len(timers),preview_timer_ticks=sum(e['message']==0x113 and e['kind']==0 and e['timer_id']==3 for e in ev),
         main_full_dirty_bounding_rect=sum(e['client_px']>0 and e['dirty_bounding_px']>=e['client_px'] for e in main),
         changed_panel_paints=len(changed),interior_offsets=interiors,first_motion_ms=first_ms,settle_after_final_enqueue_ms=settle_ms,reverse_first_direction_change_ms=reverse_ms,
         max_actual_adjacent_px_jump=max(steps,default=None),max_actual_adjacent_dip_jump=(max(steps)*96/dpi) if steps else None,actual_changed_px_step=pct(steps),
@@ -95,7 +99,7 @@ def analyze_case(d,c):
         timer_cpu_ms=duration(timers),changed_cpu_paint_interval_ms=pct([elapsed(b['end_us'],a['end_us']) for a,b in zip(changed,changed[1:])]))
 def agg(d):
     cases=[analyze_case(d,c) for c in read(d/'cases.csv')]
-    assert len(cases)==45,f"incomplete {len(cases)}/45"
+    assert len(cases)==56,f"incomplete {len(cases)}/56"
     controls={p.stem:p.read_text().strip() for p in d.glob('*.txt')}
     return dict(cases=cases,controls=controls)
 def gate(d,r,is_trial):
@@ -105,25 +109,31 @@ def gate(d,r,is_trial):
         if c['scenario']=='single':
             wanted='IMMEDIATE_FALLBACK' if c['anim_override']=='0' else ('SMOOTH_HWND_PAINT_PATH' if is_trial else 'IMMEDIATE_WHEEL')
             if c['smooth_result']!=wanted:qual.append(f"{c['case']}: {c['smooth_result']} != {wanted}")
+        if is_trial and c['preview_role'] in ('2','3') and (c['preview_timer_ticks']<2 or c['animation_timer_ticks']<2):
+            qual.append(f"{c['case']}: preview/scroll timer coexistence UNVERIFIED")
+        if is_trial and c['scenario'] in ('paced100','paced50') and c['smooth_result']!='PACED_SMOOTH_HWND_PAINT_PATH':
+            qual.append(f"{c['case']}: {c['smooth_result']}")
+        if c['scenario']=='mixed' and c['smooth_result']!='MIXED_NET_ZERO_VISIBLE':qual.append(f"{c['case']}: {c['smooth_result']}")
         if c['scenario']=='reverse' and c['smooth_result']!='REVERSAL_VISIBLE':
             qual.append(f"{c['case']}: {c['smooth_result']}")
     if is_trial:
         # Confirm that probes actually interrupted an in-flight notch.
         import re
-        for name in ('scrollbar','tab','resize','focus-during'):
+        for name in ('scrollbar','tab','resize','focus-during','mouse'):
             before=r['controls'].get(name+'-before','')
             match=re.search(r'scroll=(\d+)',before)
             if not match or not 0<int(match.group(1))<48:qual.append(f"{name}: in-flight interruption UNVERIFIED ({before})")
-        for name in ('scrollbar','tab','resize','focus-during-after'):
+        for name in ('scrollbar','tab','resize','focus-during-after','mouse-after'):
             if name not in r['controls']:qual.append(f"{name}: missing control result")
         before=r['controls'].get('resize-before','');after=r['controls'].get('resize','')
         pre_size=re.search(r'viewport=(\d+x\d+)',before);post_size=re.search(r'viewport=(\d+x\d+)',after)
         if not pre_size or not post_size or pre_size.group(1)==post_size.group(1):qual.append('resize: changed native viewport UNVERIFIED')
+        if 'same_card_selected=true' not in r['controls'].get('mouse-after',''):qual.append('mouse: actual press/release selection unverified')
         focus=r['controls'].get('focus-during-after','')
         if 'moved=true' not in focus:qual.append(f'focus during easing: queued TAB movement UNVERIFIED ({focus})')
     print(d,'case-result counts', {s:sum(c['result']==s for c in r['cases']) for s in set(c['result'] for c in r['cases'])},'gate',qual or 'PASS')
     for c in r['cases']:
-        if c['scenario'] in ('single','reverse'):
+        if c['scenario'] in ('single','reverse','mixed','paced100','paced50'):
             print(c['tab'],c['scenario'],c['dpi_kind'],c['layout_dpi'],'anim',c['anim_override'],'interior',c['interior_offsets'],'first_ms',c['first_motion_ms'],'settle_ms',c['settle_after_final_enqueue_ms'],'jump_px',c['max_actual_adjacent_px_jump'],c['smooth_result'])
     return qual
 if __name__=='__main__':
@@ -137,9 +147,9 @@ if __name__=='__main__':
     if 'base' in both and 'trial' in both:
         summary=[]
         for b,t in zip(both['base']['cases'],both['trial']['cases']):
-            if t['scenario']!='steady':continue
+            if t['scenario'] not in ('steady','paced100','paced50'):continue
             cpu_b=b['cpu_pct_single_core'];cpu_t=t['cpu_pct_single_core']
-            summary.append(dict(tab=t['tab'],dark=t['dark'],opaque=t['forced_opaque'],actual_dpi=t['actual_dpi'],
+            summary.append(dict(tab=t['tab'],scenario=t['scenario'],dark=t['dark'],opaque=t['forced_opaque'],actual_dpi=t['actual_dpi'],
                 base_cpu_pct=cpu_b,trial_cpu_pct=cpu_t,base_private_after=int(b['private_post']),trial_private_after=int(t['private_post']),
                 base_panel_cpu_p95_ms=b['panel_cpu_paint_ms']['p95'],trial_panel_cpu_p95_ms=t['panel_cpu_paint_ms']['p95'],
                 base_changed_paint_count=b['changed_panel_paints'],trial_changed_paint_count=t['changed_panel_paints'],

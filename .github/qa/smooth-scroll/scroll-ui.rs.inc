@@ -129,3 +129,37 @@ impl SettingsWindow{
   let w=self.hwnd().0;let mut r=Rect::default();if GetWindowRect(w,&mut r)==0||SetWindowPos(w,null_mut(),r.l,r.t,(r.w()-60).max(300),(r.h()-70).max(300),0x4|0x10)==0{return Err("native QA resize failed".into())}Ok(())
  }}
 }
+
+impl SettingsWindow{
+ pub(crate) fn qa_scroll_pointer_role(&self,role:usize)->Result<(),String>{
+  let h=self.control_for_test(pointer_page::ROLE_FIRST+role as i32).0;
+  if h.is_null(){return Err("pointer preview role HWND missing".into())}
+  unsafe{SendMessageW(h,0xf5,0,0);}
+  if let Inner::Modern(w)=&self.inner{if w.state.borrow().pointer_preview.role!=role{return Err("native pointer role click did not select".into())}}Ok(())
+ }
+ // This functional check is intentionally synchronous: actual native button
+ // messages, no timing claim. Its press must freeze visible position without
+ // snapping to the outstanding wheel target, then release on the same HWND.
+ pub(crate) fn qa_scroll_mouse_bounds(&self,h:usize)->Result<[i32;4],String>{let mut r=Rect::default();if unsafe{GetWindowRect(h as H,&mut r)}==0{return Err("pressed card HWND geometry unavailable".into())}Ok([r.l,r.t,r.r,r.b])}
+ pub(crate) fn qa_scroll_pointer_mouse_down(&self)->Result<(usize,usize,isize,i32,[i32;4]),String>{unsafe{
+  let Inner::Modern(w)=&self.inner else{return Err("not modern".into())};
+  let (h,role,xy,before)={
+   let s=w.state.borrow();let mut view=Rect::default();GetClientRect(s.panel,&mut view);
+   let mut target=None;
+   for id in pointer_page::ROLE_FIRST..=pointer_page::ROLE_LAST{
+    let role=(id-pointer_page::ROLE_FIRST)as usize;if role==s.pointer_preview.role{continue}
+    let h=s.child(id);let mut r=Rect::default();if h.is_null()||IsWindowVisible(h)==0||GetWindowRect(h,&mut r)==0{continue}
+    let mut a=Point{x:r.l,y:r.t};let mut b=Point{x:r.r,y:r.b};
+    if ScreenToClient(s.panel,&mut a)==0||ScreenToClient(s.panel,&mut b)==0||a.y<0||b.y>view.b||a.x<0||b.x>view.r{continue}
+    let mut c=Rect::default();if GetClientRect(h,&mut c)==0||c.w()<4||c.h()<4{continue}
+    let xy=((c.w()/2)as u16 as u32|(((c.h()/2)as u16 as u32)<<16))as isize;
+    target=Some((h,role,xy,s.scroll));break
+   }target.ok_or("no completely visible different pointer role for in-flight click")?
+  };
+  let bounds=self.qa_scroll_mouse_bounds(h as usize)?;SendMessageW(h,0x0201,1,xy);Ok((h as usize,role,xy,before,bounds))
+ }}
+ pub(crate) fn qa_scroll_pointer_mouse_up(&self,h:usize,role:usize,xy:isize)->Result<(),String>{
+  unsafe{SendMessageW(h as H,0x0202,0,xy);}
+  if let Inner::Modern(w)=&self.inner{if w.state.borrow().pointer_preview.role!=role{return Err("native same-card mouse release failed to select preview".into())}}Ok(())
+ }
+}
