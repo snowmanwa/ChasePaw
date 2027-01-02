@@ -122,7 +122,7 @@ try{
    return $hash
   } finally {$b.Dispose()}
  }
- function Measure([string]$label){
+ function Measure-State([string]$label){
   $p.Refresh();if($p.HasExited){throw 'normal app exited unexpectedly'}
   $cpu=$p.TotalProcessorTime.TotalSeconds
   $sw=[Diagnostics.Stopwatch]::StartNew();$samples=@()
@@ -135,20 +135,22 @@ try{
   $samples|Export-Csv -NoTypeInformation "$Out/$label-samples.csv"
   $script:states += [pscustomobject]@{scene=$label;seconds=$wall;samples=$samples.Count;private_mean=($samples.private_bytes|Measure-Object -Average).Average;private_max=($samples.private_bytes|Measure-Object -Maximum).Maximum;working_set_mean=($samples.working_set_bytes|Measure-Object -Average).Average;core_cpu_percent=100*($p.TotalProcessorTime.TotalSeconds-$cpu)/$wall}
  }
- [void](Snap '01-appearance');Measure 'appearance-first'
+ [void](Snap '01-appearance');Measure-State 'appearance-first'
  Nav 1;Role 0
  $s0=Snap '02-pointer-normal-a' $true;Start-Sleep -Milliseconds 200;$s1=Snap '02-pointer-normal-b' $true
  if($s0 -ne $s1){throw 'static pointer ROI changed unexpectedly; confirm normal role and capture'}
- Measure 'pointer-normal'
+ Measure-State 'pointer-normal'
  Role 2
  $hashes=@();for($j=0;$j -lt 5;$j++){$hashes+=Snap "03-pointer-busy-$j" $true;Start-Sleep -Milliseconds 155}
  $unique=@($hashes|Select-Object -Unique).Count
  if($animationEnabled -and $unique -lt 2){throw 'Busy animation not observable in own-client captures; do not attribute CPU to Busy'}
  if(!$animationEnabled -and $unique -ne 1){throw 'reduced-motion Busy ROI changed'}
- Measure 'pointer-busy'
- Role 0;[void](Snap '04-pointer-normal-return');Measure 'pointer-normal-return'
- Nav 2;[void](Snap '05-interaction');Measure 'interaction'
- Nav 0;[void](Snap '06-appearance-return');Measure 'appearance-return'
+ Measure-State 'pointer-busy'
+ Role 0;[void](Snap '04-pointer-normal-return');Measure-State 'pointer-normal-return'
+ Nav 2;[void](Snap '05-interaction');Measure-State 'interaction'
+ Nav 0;[void](Snap '06-appearance-return');Measure-State 'appearance-return'
+ if($script:states.Count -ne 6 -or @($script:states|Where-Object {$_.samples -lt [math]::Floor($Seconds/0.5) -or $_.seconds -lt $Seconds}).Count -ne 0){throw 'incomplete normal workload measurements'}
+ foreach($state in $script:states){if(!(Test-Path -LiteralPath "$Out/$($state.scene)-samples.csv")){throw "missing raw samples for $($state.scene)"}}
  if(![SlintPerfOwnWindow]::Close($hwnd) -or !$p.WaitForExit(5000)){throw 'normal window did not close'}
  [ordered]@{meaning='Normal-entry own-HWND native mouse messages; captures of own window only, readback/BitBlt not DWM present. Inspect captures to confirm selected pages and roles. No production pet, no system cursor install, no pref writes, no physical input.';host=(Get-CimInstance Win32_OperatingSystem).Caption;host_GetDpiForWindow=$hostDpi;renderer_scale_override='1.0';physical_client=$sz;system_animations_enabled=$animationEnabled;busy_roi_distinct=$unique;exe_sha256=(Get-FileHash $Exe).Hash;states=$states;captures=$captures;closed_without_force=$true}|ConvertTo-Json -Depth 6|Set-Content -Encoding utf8 "$Out/normal-pointer-workload.json"
 } finally {
