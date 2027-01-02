@@ -1,0 +1,65 @@
+name: Mica · scroll idle/close matched lifecycle (QA only)
+on:
+  push:
+    branches: ['qa/v141-scroll-idle']
+    paths: ['.github/qa/scroll-idle/**', '.github/workflows/scroll-idle-paired.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  matched-scroll-idle:
+    runs-on: windows-2025
+    timeout-minutes: 44
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: trial, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: base, ref: aafddbdcb6d3dbd86203c75589abfc4d4da6ec2d, persist-credentials: false}
+      - name: Matched normal-mode scratch build
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -ItemType Directory -Force evidence).FullName
+          $qa=(Resolve-Path 'trial/.github/qa/scroll-idle').Path
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture | ConvertTo-Json | Set-Content "$out/os.json"
+          Get-CimInstance Win32_VideoController | Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate | ConvertTo-Json | Set-Content "$out/display.json"
+          "runner=$env:RUNNER_NAME; session=$env:SESSIONNAME; image=$env:ImageOS; version=$env:ImageVersion; interactive=$([Environment]::UserInteractive)" | Set-Content "$out/runner.txt"
+          foreach($label in 'base','trial'){
+            Push-Location $label
+            try{
+              git rev-parse HEAD | Set-Content "$out/$label-commit.txt"
+              Get-FileHash src/app.rs,src/modern_settings.rs,src/cache.rs,src/pet.rs | Format-List | Out-File "$out/$label-source-hashes.txt"
+              & "$qa/patch-scroll-probe.ps1"
+              ./tools/init-msvc.ps1 -TargetArch x64
+              cargo build --locked --release --target x86_64-pc-windows-msvc
+              if($LASTEXITCODE){throw "build failed: $label"}
+              Get-FileHash target/x86_64-pc-windows-msvc/release/CatCursorRust.exe | Format-List | Out-File "$out/$label-instrumented-sha256.txt"
+            }finally{Pop-Location}
+          }
+      - name: Real App idle and close, same runner, independent realtime / full-ready fixtures
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(Resolve-Path evidence).Path
+          $qa=(Resolve-Path 'trial/.github/qa/scroll-idle').Path
+          $order=if(([int]$env:GITHUB_RUN_NUMBER%2)-eq 0){@('realtime-trial','realtime-base','full-base','full-trial')}else{@('realtime-base','realtime-trial','full-trial','full-base')}
+          $order|Set-Content "$out/order.txt"
+          $failed=@()
+          foreach($name in $order){
+            $mode,$variant=$name.Split('-')
+            $exe=(Resolve-Path "$variant/target/x86_64-pc-windows-msvc/release/CatCursorRust.exe").Path
+            try{& "$qa/run-idle.ps1" -Exe $exe -Dir "$env:RUNNER_TEMP/scroll-idle-$name" -Mode $mode -Evidence "$out/$name"}
+            catch{$failed+="$name : $_";Write-Warning "preserving failed $name and running remaining pairs"}
+          }
+          if($failed.Count){$failed|Set-Content "$out/failures.txt";throw ($failed -join '; ')}
+      - name: Analyze phase CPU/private and sampled process family
+        if: always()
+        shell: pwsh
+        run: |
+          python trial/.github/qa/scroll-idle/analyze-idle.py evidence
+          if($LASTEXITCODE){throw 'incomplete native lifecycle evidence'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: native-scroll-idle-paired-x64
+          path: evidence/
+          if-no-files-found: error
