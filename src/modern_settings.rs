@@ -262,7 +262,7 @@ fn focus_scroll_delta(top:i32,bottom:i32,view:i32,dpi:u32)->i32{
  fn MessageBoxW(w:H,text:*const u16,title:*const u16,flags:u32)->i32;
  fn RegisterClassW(c:*const WndClass)->u16;fn CreateWindowExW(ex:u32,c:*const u16,title:*const u16,style:u32,x:i32,y:i32,w:i32,h:i32,parent:H,menu:H,i:H,p:H)->H;
  fn DefWindowProcW(w:H,m:u32,a:usize,b:isize)->isize;fn DestroyWindow(w:H)->i32;fn IsWindow(w:H)->i32;fn GetWindowLongPtrW(w:H,index:i32)->isize;fn SetWindowLongPtrW(w:H,index:i32,value:isize)->isize;
- fn SetFocus(w:H)->H;fn IsIconic(w:H)->i32;fn IsWindowVisible(w:H)->i32;fn IsWindowEnabled(w:H)->i32;fn GetFocus()->H;fn GetParent(w:H)->H;fn GetWindowRect(w:H,r:*mut Rect)->i32;fn ScreenToClient(w:H,p:*mut Point)->i32;fn GetSysColor(i:i32)->u32;fn IsChild(parent:H,child:H)->i32;fn GetComboBoxInfo(w:H,info:*mut ComboInfo)->i32;fn GetClientRect(w:H,r:*mut Rect)->i32;fn GetDpiForWindow(w:H)->u32;fn SetWindowPos(w:H,after:H,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
+ fn GetCapture()->H;fn GetAsyncKeyState(vkey:i32)->i16;fn SetFocus(w:H)->H;fn IsIconic(w:H)->i32;fn IsWindowVisible(w:H)->i32;fn IsWindowEnabled(w:H)->i32;fn GetFocus()->H;fn GetParent(w:H)->H;fn GetWindowRect(w:H,r:*mut Rect)->i32;fn ScreenToClient(w:H,p:*mut Point)->i32;fn GetSysColor(i:i32)->u32;fn IsChild(parent:H,child:H)->i32;fn GetComboBoxInfo(w:H,info:*mut ComboInfo)->i32;fn GetClientRect(w:H,r:*mut Rect)->i32;fn GetDpiForWindow(w:H)->u32;fn SetWindowPos(w:H,after:H,x:i32,y:i32,cx:i32,cy:i32,flags:u32)->i32;
  fn ShowWindow(w:H,cmd:i32)->i32;fn SetForegroundWindow(w:H)->i32;fn EnableWindow(w:H,on:i32)->i32;fn SetWindowTextW(w:H,t:*const u16)->i32;fn SendMessageW(w:H,m:u32,a:usize,b:isize)->isize;fn PostMessageW(w:H,m:u32,a:usize,b:isize)->i32;
  fn InvalidateRect(w:H,r:*const Rect,erase:i32)->i32;fn RedrawWindow(w:H,r:*const Rect,region:H,flags:u32)->i32;fn BeginPaint(w:H,p:*mut PaintStruct)->H;fn EndPaint(w:H,p:*const PaintStruct)->i32;fn FillRect(dc:H,r:*const Rect,b:H)->i32;fn DrawTextW(dc:H,s:*const u16,n:i32,r:*mut Rect,flags:u32)->i32;
  fn LoadCursorW(i:H,name:*const u16)->H;fn LoadIconW(i:H,name:*const u16)->H;fn LoadImageW(i:H,name:*const u16,kind:u32,cx:i32,cy:i32,flags:u32)->H;fn DestroyIcon(icon:H)->i32;fn IsDialogMessageW(w:H,m:*mut MSG)->i32;fn SetScrollInfo(w:H,bar:i32,s:*const ScrollInfo,redraw:i32)->i32;fn GetScrollInfo(w:H,bar:i32,s:*mut ScrollInfo)->i32;
@@ -461,7 +461,8 @@ unsafe extern "system" fn glass_child(w:H,m:u32,a:usize,b:isize,id:usize,data:us
  if data!=0&&matches!(m,0x21|0x201|0x203|0x204|0x206|0x207|0x209|0x20b|0x20d){
   let cell=&*(data as *const RefCell<State>);
   if let Ok(mut st)=cell.try_borrow_mut(){if GetParent(w)==st.panel{
-   let _=st.take_scroll_target();st.wheel_remainder=0;st.mouse_focus_child=w;
+   let _=st.take_scroll_target();st.wheel_remainder=0;
+   st.mouse_focus_child=if GetWindowLongPtrW(w,-16)as u32&WS_TABSTOP!=0{w}else{null_mut()};
   }}
  }
  if data!=0&&matches!(m,0x202|0x205|0x208|0x20c|0x1f|0x215){
@@ -880,7 +881,12 @@ impl State{
  }
  unsafe fn wheel_at(&mut self,delta:i32,now:std::time::Instant){
   // A held click owns the pixels under the pointer until native release.
-  if !self.mouse_focus_child.is_null(){return}
+  // A noncapturing control can miss mouse-up when released outside itself;
+  // never leave a stale focus marker permanently blocking later wheel input.
+  if !self.mouse_focus_child.is_null(){
+   if GetCapture()==self.mouse_focus_child||[1,2,4,5,6].into_iter().any(|k|GetAsyncKeyState(k)<0){return}
+   self.mouse_focus_child=null_mut();
+  }
   let old=self.scroll_anim;
   let pending=old.map_or(self.scroll,|a|a.target);
   let (target,left)=wheel_scroll_step(pending,self.scroll_max,self.wheel_remainder,delta);
