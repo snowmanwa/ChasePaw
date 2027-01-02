@@ -9,6 +9,7 @@ env:
   SOURCE: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
   TREE: db9a14678e98cdf2e42047ad84d126f0ed6ddd40
   VERSION: 1.4.1
+  PYTHONUTF8: '1'
 jobs:
   native:
     runs-on: ${{ matrix.runner }}
