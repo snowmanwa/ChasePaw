@@ -1,0 +1,41 @@
+name: Native preview AA / target pixel proof (isolated QA)
+on:
+  push:
+    branches: ['qa/slint-native-preview-aa']
+    paths: ['.github/qa/preview-aa/**', '.github/workflows/preview-aa-native.yml']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  actual-native-preview:
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - name: Scratch native CatPack D2D test and actual GDI composition
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -ItemType Directory -Force evidence).FullName
+          git rev-parse HEAD|Set-Content "$out/commit.txt"
+          Get-FileHash src/settings_preview.rs,src/rig_render.rs,src/d2d.rs,src/draw_sink.rs,src/modern_settings.rs|Format-List|Out-File "$out/native-source-hashes.txt"
+          Get-CimInstance Win32_OperatingSystem|Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture|ConvertTo-Json|Set-Content "$out/os.json"
+          Get-CimInstance Win32_VideoController|Select-Object Name,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate|ConvertTo-Json|Set-Content "$out/display.json"
+          $env:CHASEPAW_PREVIEW_AA_OUT=$out
+          $p=(Resolve-Path 'src/settings_preview.rs').Path
+          [IO.File]::WriteAllText($p,[IO.File]::ReadAllText($p)+"`n"+[IO.File]::ReadAllText((Resolve-Path '.github/qa/preview-aa/preview-aa.rs.inc').Path))
+          ./tools/init-msvc.ps1 -TargetArch x64
+          cargo test --locked --release --target x86_64-pc-windows-msvc --bin CatCursorRust settings_preview::preview_aa_probe::native_preview_aa_quality -- --exact --nocapture
+          if($LASTEXITCODE){throw 'native preview proof test failed'}
+      - name: Analyze same-target edge errors / 1-to-1 PNG readbacks
+        if: always()
+        shell: pwsh
+        run: |
+          python .github/qa/preview-aa/analyze-preview.py evidence
+          if($LASTEXITCODE){throw 'native pixel manifest incomplete'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chasepaw-native-preview-aa-x64
+          path: evidence/
+          if-no-files-found: error
