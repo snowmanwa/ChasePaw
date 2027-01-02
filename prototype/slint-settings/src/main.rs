@@ -41,15 +41,60 @@ fn snapshot(ui: &SettingsWindow, path: &Path) -> Result<(), Box<dyn std::error::
     Ok(())
 }
 #[cfg(windows)]
-fn system_reduce_motion()->bool {
+mod native {
+    use std::ffi::c_void;
+    use slint::ComponentHandle;
+    #[repr(C)]
+    #[derive(Default)]
+    struct Rect { left:i32,top:i32,right:i32,bottom:i32 }
     #[link(name="user32")]
-    extern "system" { fn SystemParametersInfoW(action:u32,param:u32,pv:*mut i32,flags:u32)->i32; }
-    let mut animations = 0i32;
-    // SPI_GETCLIENTAREAANIMATION. A failed read conservatively disables UI motion.
-    unsafe { SystemParametersInfoW(0x1042,0,&mut animations,0)==0 || animations==0 }
+    extern "system" {
+        fn SystemParametersInfoW(action:u32,param:u32,pv:*mut c_void,flags:u32)->i32;
+        fn GetDpiForSystem()->u32;
+        fn GetSystemMetricsForDpi(index:i32,dpi:u32)->i32;
+    }
+    pub fn system_reduce_motion()->bool{
+        let mut animations=0i32;
+        // Read-only SPI_GETCLIENTAREAANIMATION. No app setting writes.
+        unsafe{SystemParametersInfoW(0x1042,0,(&mut animations as *mut i32).cast(),0)==0 || animations==0}
+    }
+    pub fn fit_startup(ui:&super::SettingsWindow) {
+        let mut work=Rect::default();
+        let ok=unsafe{SystemParametersInfoW(0x0030,0,(&mut work as *mut Rect).cast(),0)}!=0;
+        let dpi=unsafe{GetDpiForSystem()}.max(96);
+        let real_scale=dpi as f32/96.;
+        let scale=std::env::var("SLINT_SCALE_FACTOR").ok().and_then(|s|s.parse::<f32>().ok()).filter(|x|x.is_finite()&&*x>=0.5&&*x<=4.).unwrap_or(real_scale);
+        let metric=|i|unsafe{GetSystemMetricsForDpi(i,dpi)}.max(0);
+        // SM_CXSIZEFRAME, SM_CYSIZEFRAME, SM_CXPADDEDBORDER, SM_CYCAPTION.
+        let border_w=2*(metric(32)+metric(92));
+        let border_h=2*(metric(33)+metric(92))+metric(4);
+        // Workarea already excludes taskbar. Margin is outside client and frame.
+        let margin=(4.*real_scale).ceil() as i32;
+        let available_w=work.right-work.left;
+        let available_h=work.bottom-work.top;
+        if !ok || available_w<=0 || available_h<=0 {
+            ui.window().set_size(slint::LogicalSize::new(1120.,720.));return;
+        }
+        let (w,h)=super::fit_dips(available_w,available_h,border_w,border_h,margin,scale);
+        let outer_w=(w*scale).ceil() as i32+border_w;
+        let outer_h=(h*scale).ceil() as i32+border_h;
+        ui.window().set_size(slint::LogicalSize::new(w,h));
+        ui.window().set_position(slint::PhysicalPosition::new(
+            work.left+(available_w-outer_w).max(0)/2,
+            work.top+(available_h-outer_h).max(0)/2,
+        ));
+    }
 }
+fn fit_dips(work_w:i32,work_h:i32,frame_w:i32,frame_h:i32,margin:i32,scale:f32)->(f32,f32){
+    // Keep the compact layout's text size and minimum bounds, no font shrink.
+    // If a monitor is smaller than the minimum layout even after frame removal,
+    // retain accessible layout and report that physical environment separately.
+    (((work_w-frame_w-2*margin) as f32/scale).floor().clamp(820.,1120.),
+     ((work_h-frame_h-2*margin) as f32/scale).floor().clamp(540.,720.))
+}
+#[cfg(windows)] use native::system_reduce_motion;
 #[cfg(not(windows))]
-fn system_reduce_motion()->bool { false }
+fn system_reduce_motion()->bool{false}
 fn logical_size(ui:&SettingsWindow)->(f32,f32) {
     let w=ui.window(); let sz=w.size(); let f=w.scale_factor();
     (sz.width as f32/f,sz.height as f32/f)
@@ -68,6 +113,8 @@ struct Qa {
     checks:Vec<(String,bool)>,
     notes:Vec<String>,
     scroll_start:Option<Instant>,
+    stream_start:Option<Instant>,
+    stream_samples:Vec<(f64,f32)>,
 }
 fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<dyn std::error::Error>> {
     fs::create_dir_all(&dir)?;
@@ -84,6 +131,9 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
         let Some(ui)=weak.upgrade() else {let _=slint::quit_event_loop();return;};
         let mut q=s.borrow_mut();let t=start.elapsed().as_millis();let(w,h)=logical_size(&ui);
         let left=panel_left(&ui);let panel=w-left-45.0;
+        if q.step>=17 && q.step<=26 {
+            if let Some(start)=q.stream_start {q.stream_samples.push((start.elapsed().as_secs_f64()*1000.,ui.get_scroll_pos()));}
+        }
         if q.step==3 {
             let ms=q.scroll_start.unwrap().elapsed().as_secs_f64()*1000.;q.samples.push((ms,ui.get_scroll_pos()));
         }
@@ -96,6 +146,12 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                     if let Ok(expected)=v.parse::<f32>() {expect(&mut q,"actual Slint scale matches override",(ui.window().scale_factor()-expected).abs()<0.01);}
                 }
                 expect(&mut q,"dark default",ui.get_dark_mode());
+                if let Ok(expect_motion)=std::env::var("CHASEPAW_QA_EXPECT_MOTION") {
+                    expect(&mut q,"actual SPI reduced-motion state matches disposable QA mode",ui.get_reduce_motion()==(expect_motion=="reduced"));
+                }
+                let (fw,fh)=fit_dips(1920,1032,28,58,7,1.75);
+                expect(&mut q,"fit math 1920x1080 / 175% respects workarea and frame",
+                    fw>=820. && fh>=540. && (fw*1.75).ceil() as i32+28+14<=1920 && (fh*1.75).ceil() as i32+58+14<=1032);
                 expect(&mut q,"appearance is scrollable",ui.get_scroll_limit()>24.0);
                 snap(&mut q,&ui,&d,"01-dark-appearance-top");
                 click(&ui,left+14.0+1.5*(panel-72.0)/5.0+11.0,86.0+76.0+49.0);
@@ -108,7 +164,9 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             }
             2 if t>=870=>{
                 let before=ui.get_scroll_pos();q.samples.push((0.,before));q.scroll_start=Some(Instant::now());
-                wheel(&ui,-48.0);q.step+=1;
+                wheel(&ui,-48.0);
+                if ui.get_reduce_motion(){expect(&mut q,"reduced-motion wheel reaches target immediately",(ui.get_scroll_pos()-before-48.).abs()<1.5);}
+                q.step+=1;
             }
             3 if t>=1320=>{
                 let final_pos=ui.get_scroll_pos();let first=q.samples.first().map(|a|a.1).unwrap_or(0.);
@@ -125,7 +183,7 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 if !ui.get_reduce_motion(){expect(&mut q,"multiple intermediate offsets (motion allowed)",interiors>=2);}
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("scroll-offset.csv"),csv);
-                wheel(&ui,-800.0);q.step+=1;
+                wheel(&ui,-(ui.get_scroll_limit()-ui.get_scroll_pos()));q.step+=1;
             }
             4 if t>=1800=>{
                 expect(&mut q,"scroll reaches bottom",(ui.get_scroll_limit()-ui.get_scroll_pos()).abs()<2.0);
@@ -149,7 +207,7 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             7 if t>=2550=>{
                 expect(&mut q,"light theme actual click",!ui.get_dark_mode());
                 snap(&mut q,&ui,&d,"04-light-appearance-bottom");
-                wheel(&ui,800.0);q.step+=1;
+                wheel(&ui,ui.get_scroll_pos());q.step+=1;
             }
             8 if t>=3050=>{
                 expect(&mut q,"scroll reverses and reaches top",ui.get_scroll_pos()<1.5);
@@ -187,6 +245,36 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 q.step+=1;
             }
             15 if t>=5200=>{
+                wheel(&ui,ui.get_scroll_pos());q.step+=1;
+            }
+            16 if t>=5900=>{
+                expect(&mut q,"compact stream starts at top",ui.get_scroll_pos()<1.5);
+                q.stream_start=Some(Instant::now());q.stream_samples.push((0.,ui.get_scroll_pos()));
+                wheel(&ui,-48.0);q.step+=1;
+            }
+            17 if t>=5950=>{wheel(&ui,-48.0);q.step+=1;}
+            18 if t>=6000=>{wheel(&ui,-48.0);q.step+=1;}
+            19 if t>=6700=>{
+                expect(&mut q,"continuous 3x48 DIP settled",(ui.get_scroll_pos()-144.).abs()<1.5);
+                wheel(&ui,48.0);q.step+=1;
+            }
+            20 if t>=6750=>{wheel(&ui,48.0);q.step+=1;}
+            21 if t>=6800=>{wheel(&ui,48.0);q.step+=1;}
+            22 if t>=7500=>{
+                expect(&mut q,"continuous reverse 3x48 DIP returns to top",ui.get_scroll_pos()<1.5);
+                wheel(&ui,-48.0);q.step+=1;
+            }
+            23 if t>=7560=>{
+                expect(&mut q,"reverse while moving has already advanced",ui.get_scroll_pos()>0.5);
+                wheel(&ui,48.0);q.step+=1;
+            }
+            24 if t>=8250=>{
+                expect(&mut q,"in-flight reversal preserves net input",ui.get_scroll_pos()<1.5);
+                q.step+=1;
+            }
+            25 if t>=8350=>{
+                let csv=String::from("elapsed_ms,offset_dip\n")+&q.stream_samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
+                let _=fs::write(d.join("continuous-reverse-offset.csv"),csv);
                 let mut report=String::from("Stage 1 native Winit scene QA. Renderer readbacks only.\n");
                 for (n,ok) in &q.checks {report.push_str(&format!("{} {n}\n",if *ok {"PASS"}else{"FAIL"}));}
                 for v in &q.notes{report.push_str(v);report.push('\n');}
@@ -197,7 +285,7 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
     });
     ui.show()?;slint::run_event_loop()?;drop(timer);ui.hide()?;
     let q=state.borrow();
-    if q.step<16 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
+    if q.step<26 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
     Ok(())
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{
@@ -205,15 +293,19 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     std::env::set_var("SLINT_BACKEND","winit-software");
     let ui=SettingsWindow::new()?;
     ui.set_reduce_motion(system_reduce_motion());
-    ui.window().set_size(LogicalSize::new(1120.,720.));
     let mut args=std::env::args_os().skip(1);
     if args.next().as_deref()==Some(std::ffi::OsStr::new("--qa")){
+        // Exact logical renderer captures; scale override is explicitly synthetic.
+        ui.window().set_size(LogicalSize::new(1120.,720.));
         let path=args.next().map(PathBuf::from).ok_or("expected QA directory")?;
         let result=qa_run(&ui,path.clone(),start);
         if let Err(ref e)=result{let _=fs::write(path.join("error.txt"),e.to_string());}
         result
     } else {
-        // No persistence, no IPC, no registry or pet process; X exits the loop.
+        // Normal entry point clamps primary monitor work area including native frame.
+        // This reads displays only: no persistence, no IPC, no pet process.
+        #[cfg(windows)] native::fit_startup(&ui);
+        #[cfg(not(windows))] ui.window().set_size(LogicalSize::new(1120.,720.));
         ui.run()?;
         Ok(())
     }

@@ -47,3 +47,13 @@ offset CSV、事件和帧偏移结果；非屏幕/DWM present timing。
 Working Set、CPU 时间及关闭退出。记录 GetDpiForWindow；另以 `SLINT_SCALE_FACTOR=1.75`
 呈现 175% **渲染比例模拟**，实际宿主 DPI 单独列出。用户实体 175%、跨屏、多显
 应独立验证，不冒称物理实测或实际桌宠性能。
+
+正常启动以只读 Windows 工作区与 DPI/非客户区窗口框度量限制初始尺寸并居中；
+不缩小字体，紧凑视口保留真实滚动。过小工作区若低于 820×540 DIP minimum，
+明确不能保证一次显示全窗口。物理多屏、真实 175% 仍须实体设备另验。
+
+QA 专用脚本只允许在 disposable GitHub-hosted Windows CI VM 临时切换会话
+动画偏好、逐次读取验证并 `finally` 恢复原值（fWinIni=0 不改持久设置）。
+普通 EXE 仅只读系统动画偏好。两个动画模式 × 两个受控渲染比例均检查
+单格、连续 3×48 DIP、反向与连续中的反向、紧凑尺寸以及明确的逻辑场景偏移。
+实际 Win32 HWND 由 PID/可见非零客户区确认，记录 client/outer/workarea/DPI。
