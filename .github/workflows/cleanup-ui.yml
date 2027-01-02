@@ -1,0 +1,46 @@
+name: QA · real settings cache-cleanup modal and restart (x64, no release)
+on:
+  push:
+    branches: ['qa/mica-full-cleanup']
+  workflow_dispatch:
+permissions: {contents: read}
+jobs:
+  cleanup-native:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [full, demand]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Compile scratch-only probe in real normal App
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -Type Directory -Force evidence-cleanup).FullName
+          git rev-parse HEAD | Set-Content "$out/commit.txt"
+          Get-CimInstance Win32_OperatingSystem | Select-Object Caption,Version,BuildNumber,ProductType,OSArchitecture | ConvertTo-Json | Set-Content "$out/os.json"
+          "runner=$env:RUNNER_NAME; session=$env:SESSIONNAME; OS=$env:ImageOS; version=$env:ImageVersion" | Set-Content "$out/runner.txt"
+          ./.github/qa/patch-cleanup-ui.ps1
+          git diff -- src/app.rs src/cache.rs src/cache_demand.rs src/pet.rs src/settings_preview_worker.rs | Set-Content "$out/instrumentation.diff"
+          ./tools/init-msvc.ps1 -TargetArch x64
+          cargo build --locked --release --target x86_64-pc-windows-msvc 2>&1 | Tee-Object "$out/build.log"
+          if($LASTEXITCODE){throw 'Diagnostic native compile failed'}
+          Get-FileHash target/x86_64-pc-windows-msvc/release/CatCursorRust.exe | Format-List | Out-File "$out/diagnostic-exe-sha256.txt"
+      - name: Real HWND clear button, modal Cancel and OK, cleanup, close 120s, restart
+        shell: pwsh
+        timeout-minutes: 15
+        run: |
+          $ErrorActionPreference='Stop'
+          $exe=(Resolve-Path target/x86_64-pc-windows-msvc/release/CatCursorRust.exe).Path
+          ./.github/qa/run-cleanup-ui.ps1 -Exe $exe -Scenario ${{ matrix.scenario }} -Out evidence-cleanup/test
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: chasepaw-cleanup-real-ui-${{ matrix.scenario }}
+          path: evidence-cleanup/
+          if-no-files-found: error
+
