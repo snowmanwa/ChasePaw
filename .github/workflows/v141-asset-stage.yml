@@ -1,0 +1,207 @@
+name: ChasePaw v1.4.1 native release assets staging (no publication)
+on:
+  push:
+    branches: ['qa/v141-release-assets']
+permissions:
+  contents: read
+  actions: read
+env:
+  SOURCE: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
+  TREE: db9a14678e98cdf2e42047ad84d126f0ed6ddd40
+  VERSION: 1.4.1
+jobs:
+  native:
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, runner: windows-2025, target: x86_64-pc-windows-msvc, actual: X64}
+          - {arch: arm64, runner: windows-11-arm, target: aarch64-pc-windows-msvc, actual: Arm64}
+    env:
+      ARCH: ${{ matrix.arch }}
+      TARGET: ${{ matrix.target }}
+      EXPECTED_OS: ${{ matrix.actual }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {path: qa, persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '02dc66c2b72398f6600a0e65aeb5354a63a72b3c', path: product, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - name: Native exact clean source build and regressions
+        shell: pwsh
+        working-directory: product
+        run: |
+          $ErrorActionPreference='Stop'
+          if($env:GITHUB_REPOSITORY_ID -ne '1516715242' -or $env:GITHUB_REPOSITORY -ne 'snowmanwa/ChasePaw'){throw 'Wrong repository'}
+          if((git rev-parse HEAD).Trim() -cne $env:SOURCE -or (git rev-parse 'HEAD^{tree}').Trim() -cne $env:TREE -or (git status --porcelain)){throw 'Not exact clean source'}
+          if((git ls-files '.github/qa/*' 'qa/*' '.github/workflows/*')){throw 'Temporary QA leaked into release source'}
+          if([Runtime.InteropServices.RuntimeInformation]::OSArchitecture.ToString() -cne $env:EXPECTED_OS){throw 'Wrong native runner'}
+          python tools/release/version.py
+          if($LASTEXITCODE){throw 'Version validation failed'}
+          New-Item -ItemType Directory -Force proof|Out-Null
+          ./tools/init-msvc.ps1 -TargetArch $env:ARCH
+          rustc -vV | Tee-Object proof/toolchain.txt
+          cargo build --locked --release --target $env:TARGET --bin CatCursorRust 2>&1 | Tee-Object proof/build.log
+          if($LASTEXITCODE){throw 'Native build failed'}
+          $candidate="proof/ChasePaw-v1.4.1-release-SEALED-Windows-$env:ARCH.exe"
+          Copy-Item "target/$env:TARGET/release/CatCursorRust.exe" $candidate
+          $exe=(Resolve-Path $candidate).Path
+          $m=(Get-Item $exe).VersionInfo
+          if($m.ProductName -ne 'CatCursor Rust' -or $m.FileDescription -ne 'ChasePaw for Windows' -or $m.ProductVersion -ne '1.4.1' -or $m.FileVersion -ne '1.4.1'){throw 'Invalid PE version or product identity'}
+          $signature=(Get-AuthenticodeSignature $exe).Status.ToString()
+          if($signature -ne 'NotSigned'){throw 'Unexpected Authenticode status'}
+          $sha=(Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $size=(Get-Item $exe).Length
+          if($env:ARCH -eq 'x64'){python tools/verify-windows-pe.py $candidate|Tee-Object proof/pe.txt;if($LASTEXITCODE){throw 'PE resource validation failed'}}
+          $qa=(Resolve-Path ../qa/.github/qa/v141-release).Path
+          & "$qa/ordinary.ps1" $exe
+          $env:CHASEPAW_TEST_THUMBNAIL_WORKER_EXE=$exe
+          $env:CHASEPAW_V13_QA_OUT=(New-Item -ItemType Directory -Force proof/captures).FullName
+          $assertions=@();$count=0
+          foreach($filter in @('cache_identity::','cache::','pet::','modern_settings::','settings_preview','startup_asset_tests','update_download::','update_install::','updates::','cursor_theme_format::')){
+            $log="proof/test-$($filter.Replace(':','_')).log"
+            cargo test --locked --release --target $env:TARGET --bin CatCursorRust $filter -- --test-threads=1 --nocapture 2>&1|Tee-Object $log
+            $rc=$LASTEXITCODE;$sum=@(Get-Content $log|Where-Object{$_ -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;'})
+            if($rc -ne 0 -or $sum.Count -ne 1){throw "Native test failed: $filter"}
+            $null=$sum[0] -match '(\d+) passed';$count += [int]$Matches[1];$assertions += @{filter=$filter;exit=$rc;summary=$sum}
+          }
+          if($count -lt 67 -or (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha){throw 'Native tests or immutable EXE gate failed'}
+          $assertions|ConvertTo-Json -Depth 5 | Set-Content proof/native-assertions.json
+          [ordered]@{source=$env:SOURCE;tree=$env:TREE;arch=$env:ARCH;target=$env:TARGET;bytes=$size;sha256=$sha;version='1.4.1';candidate_only=$true;qa=$env:GITHUB_SHA;workflow_run=$env:GITHUB_RUN_ID;os=[System.Environment]::OSVersion.VersionString;signature=$signature;native_tests_passed=$count}|ConvertTo-Json|Set-Content proof/build-proof.json
+          git rev-parse HEAD | Set-Content proof/source.txt
+          Write-Host "V141_SEALED $env:ARCH tests=$count bytes=$size sha256=$sha"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: v141-native-${{ matrix.arch }}
+          path: product/proof/
+          if-no-files-found: error
+  package:
+    needs: native
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '02dc66c2b72398f6600a0e65aeb5354a63a72b3c', path: product, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with: {python-version: '3.12'}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-native-x64, path: sealed/x64}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-native-arm64, path: sealed/arm64}
+      - name: Produce portable ZIP and digest-verified exact Setup bundles
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          if((git -C product rev-parse HEAD).Trim() -ne $env:SOURCE){throw 'wrong source'}
+          python product/tools/release/version.py --root product
+          if($LASTEXITCODE){throw 'version failed'}
+          foreach($arch in @('x64','arm64')){
+            $out="stage/$arch";$sealed="sealed/$arch"
+            python .github/qa/v141-release/verify-sealed.py $arch $env:SOURCE $sealed $out
+            if($LASTEXITCODE){throw 'sealed artifact mismatch'}
+            $exe="$sealed/ChasePaw-v1.4.1-release-SEALED-Windows-$arch.exe"
+            $m=[Diagnostics.FileVersionInfo]::GetVersionInfo((Resolve-Path $exe).Path)
+            if($m.ProductName -ne 'CatCursor Rust' -or $m.FileDescription -ne 'ChasePaw for Windows' -or $m.ProductVersion -ne '1.4.1' -or $m.FileVersion -ne '1.4.1'){throw 'version mismatch'}
+            python product/tools/release/package-candidate.py --exe $exe --root product --out $out --arch $arch --previous-tag v1.4.0
+            if($LASTEXITCODE){throw 'portable gate failed'}
+            $m=Get-Content "$out/build-manifest.json" -Raw|ConvertFrom-Json
+            ./product/installer/Build-Setup.ps1 -Arch $arch -Exe "$out/$($m.exe.name)" -OutDir $out -ThirdPartyLicenses "$out/$($m.third_party_licenses.name)" 2>&1|Tee-Object "$out/setup-compiler.log"
+            if($LASTEXITCODE -or !(Test-Path "$out/ChasePaw-v1.4.1-Windows-$arch-Setup.exe")){throw 'Setup build failed'}
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: v141-stage-bundles, path: stage/, if-no-files-found: error}
+  installer:
+    needs: package
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: x64, other: arm64, runner: windows-2025, oldhash: '6443607c661ebb6ceed9a3520e361346600f6689d56f2f77012b1d994193f30a', oldexe: '169830b6fac29560d7c40953c2299cd960605f55f025a20d02a26ff0c790413b'}
+          - {arch: arm64, other: x64, runner: windows-11-arm, oldhash: 'f0464a52649d8aff9ef518cfaa79407740b4fe4d367138c07086c9e6cf081385', oldexe: '7f34f973c065000fdcca550efc93c6f5833030d33528ed93b87715e6c638b2fc'}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-stage-bundles, path: stage}
+      - name: Real previous Setup upgrade, uninstall, wrong architecture and rollback
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $arch='${{ matrix.arch }}';$other='${{ matrix.other }}';$old='old-setup.exe'
+          curl.exe -fLsS --retry 2 "https://github.com/snowmanwa/ChasePaw/releases/download/v1.4.0/ChasePaw-v1.4.0-Windows-$arch-Setup.exe" -o $old
+          if($LASTEXITCODE -or (Get-FileHash $old -Algorithm SHA256).Hash.ToLowerInvariant() -ne '${{ matrix.oldhash }}'){throw 'Published v1.4.0 Setup digest mismatch'}
+          $d="stage/$arch";$m=Get-Content -Raw "$d/build-manifest.json"|ConvertFrom-Json
+          ./.github/qa/v141-release/Test-Setup.ps1 -Arch $arch -Setup "$d/ChasePaw-v1.4.1-Windows-$arch-Setup.exe" -OldSetup $old -OldExeSHA '${{ matrix.oldexe }}' -Exe "$d/$($m.exe.name)" -ThirdPartyLicenses "$d/$($m.third_party_licenses.name)" -WrongArchSetup "stage/$other/ChasePaw-v1.4.1-Windows-$other-Setup.exe" -SourceCommit $env:SOURCE -OutDir proof
+          if(!(Test-Path proof/setup-proof.json)){throw 'installer proof missing'}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: 'v141-setup-proof-${{ matrix.arch }}', path: proof/}
+  assemble:
+    needs: [package, installer]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '02dc66c2b72398f6600a0e65aeb5354a63a72b3c', path: product, fetch-depth: 0, persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-stage-bundles, path: stage}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-setup-proof-x64, path: proofs/x64}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-setup-proof-arm64, path: proofs/arm64}
+      - name: Independent exact artifact matrix, checksum and installer gates
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import json,pathlib
+          for arch in ['x64','arm64']:
+              proof=json.loads((pathlib.Path('proofs')/arch/'setup-proof.json').read_text(encoding='utf-8-sig'))
+              assert all(proof[k] for k in ['actual_v14_setup_upgrade','actual_v14_uninstaller_after_exe_only_update','older_setup_downgrade_rejected','tampered_payload_uninstall_rejected','native_startup'])
+              p=pathlib.Path('stage')/arch/'build-proof.json'; j=json.loads(p.read_text());j.update(startup_bench='passed',startup_bench_scope='actual installed EXE --benchmark-idle, not physical desktop');p.write_text(json.dumps(j))
+          PY
+          python product/tools/release/assemble.py --root product --stage stage --proofs proofs --out release-assets --source "$SOURCE" --run "$GITHUB_RUN_ID"
+          python product/tools/release/assemble.py --root product --verify --out release-assets --source "$SOURCE" --fixture updater-fixture --fixture-repository snowmanwa/ChasePaw
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: v141-exact-release-assets-staged, path: release-assets/, if-no-files-found: error}
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with: {name: v141-frozen-updater-input, path: updater-fixture/}
+  frozen:
+    needs: assemble
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {version: '1.3.0', source: '64373b1ba99581bf34964a45234b0db642bc57a2'}
+          - {version: '1.4.0', source: '1c636ca2fb5ca009870eae3cef84878622afd07c'}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {persist-credentials: false}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with: {ref: '${{ matrix.source }}', path: frozen, persist-credentials: false}
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with: {name: v141-frozen-updater-input, path: updater-fixture}
+      - name: Frozen previous-version parser on actual new payloads
+        env:
+          CHASEPAW_PREVIOUS_VERSION: ${{ matrix.version }}
+        run: |
+          set -euo pipefail
+          test "$(git -C frozen rev-parse HEAD)" = '${{ matrix.source }}'
+          cat .github/qa/v141-release/frozen-parser.rs >> frozen/src/update_download.rs
+          export CHASEPAW_V141_FIXTURE="$PWD/updater-fixture"
+          (cd frozen && cargo test --locked --release --bin CatCursorRust frozen_v141_actual_release -- --test-threads=1 --nocapture) 2>&1 | tee frozen-proof.log
+          grep -F 'test result: ok. 1 passed; 0 failed' frozen-proof.log
+          grep -F 'FROZEN_V141_X64_ARM64_ACCEPTED' frozen-proof.log
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with: {name: 'v141-frozen-${{ matrix.version }}-proof', path: frozen-proof.log}
