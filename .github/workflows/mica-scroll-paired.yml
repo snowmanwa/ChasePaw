@@ -54,6 +54,7 @@ jobs:
           $out=(Resolve-Path evidence).Path
           $order=if(([int]$env:GITHUB_RUN_NUMBER%2) -eq 0){@('trial','base')}else{@('base','trial')}
           $order | Set-Content "$out/order.txt"
+          $failed=@()
           foreach($label in $order){
             $exe=(Resolve-Path "$label/target/${{ matrix.triple }}/release/CatCursorRust.exe").Path
             $dir=(New-Item -Type Directory -Force "$env:RUNNER_TEMP/scroll-$label").FullName
@@ -67,10 +68,12 @@ jobs:
             $p=[Diagnostics.Process]::Start($si)
             $p.Id | Set-Content "$evidence/pid.txt"
             try{
-              if(!$p.WaitForExit(900000)){throw "$label timed out; preserve partial evidence"}
+              if(!$p.WaitForExit(240000)){throw "$label timed out; preserve partial evidence"}
               if($p.ExitCode -ne 0){throw "$label failed ($($p.ExitCode)); inspect failure.txt"}
-            }finally{if(!$p.HasExited){$p.Kill($true);$p.WaitForExit()}}
+            }catch{$failed+="$label : $_";Write-Warning "$label failed, preserving evidence and running other variant"}
+            finally{if(!$p.HasExited){$p.Kill($true);$p.WaitForExit()}}
           }
+          if($failed.Count){$failed|Set-Content "$out/failed-variants.txt";throw ($failed -join '; ')}
       - name: Analyze raw dispatch, layout and CPU paint evidence (not DWM-present frames)
         if: always()
         shell: pwsh

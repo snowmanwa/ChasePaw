@@ -11,6 +11,25 @@ struct QaScrollTrace{origin:std::time::Instant,events:Vec<QaScrollEvent>}
 thread_local!{
  static QA_SCROLL_TRACE:RefCell<Option<QaScrollTrace>>=const{RefCell::new(None)};
  static QA_SCROLL_MOTION:std::cell::Cell<i8>=const{std::cell::Cell::new(-1)};
+ static QA_SCROLL_MOUSE_EXPECTED:std::cell::Cell<usize>=const{std::cell::Cell::new(0)};
+ static QA_SCROLL_MOUSE_DOWN:std::cell::Cell<Option<QaMouseDown>>=const{std::cell::Cell::new(None)};
+}
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct QaMouseDown{pub hwnd:usize,pub scroll:i32,pub rect:[i32;4],pub pressed:bool,pub captured:bool}
+#[derive(Clone,Copy,Debug)]
+pub(crate) struct QaMouseRequest{pub hwnd:usize,pub role:usize,pub previous_x:i32,pub previous_y:i32}
+#[repr(C)]struct QaMouseInput{dx:i32,dy:i32,mouse_data:u32,flags:u32,time:u32,extra:usize}
+#[repr(C)]struct QaInput{kind:u32,mouse:QaMouseInput}
+#[link(name="user32")]extern "system"{
+ #[link_name="GetCursorPos"]fn qa_get_cursor(p:*mut Point)->i32;
+ #[link_name="SetCursorPos"]fn qa_set_cursor(x:i32,y:i32)->i32;
+ #[link_name="WindowFromPoint"]fn qa_window_from_point(p:Point)->H;
+ #[link_name="GetCapture"]fn qa_get_capture()->H;
+ #[link_name="SendInput"]fn qa_send_input(n:u32,input:*const QaInput,cb:i32)->u32;
+}
+unsafe fn qa_os_button(flags:u32)->bool{
+ let i=QaInput{kind:0,mouse:QaMouseInput{dx:0,dy:0,mouse_data:0,flags,time:0,extra:0}};
+ qa_send_input(1,&i,std::mem::size_of::<QaInput>()as i32)==1
 }
 pub(crate) fn qa_scroll_set_motion(mode:i8){QA_SCROLL_MOTION.with(|x|x.set(mode));}
 fn qa_scroll_motion_override()->Option<bool>{QA_SCROLL_MOTION.with(|x|match x.get(){0=>Some(false),1=>Some(true),_=>None})}
@@ -63,7 +82,16 @@ unsafe extern "system" fn panel_proc(w:H,m:u32,a:usize,b:isize)->isize{
  let q=qa_scroll_enter(w,m,a,1);let ret=qa_scroll_original_panel(w,m,a,b);qa_scroll_leave(w,q);ret
 }
 unsafe extern "system" fn glass_child(w:H,m:u32,a:usize,b:isize,id:usize,data:usize)->isize{
- let q=qa_scroll_enter(w,m,a,2);let ret=qa_scroll_original_child(w,m,a,b,id,data);qa_scroll_leave(w,q);ret
+ let q=qa_scroll_enter(w,m,a,2);
+ // Record the actual native button's geometry just as Windows routes the
+ // physically-positioned hosted SendInput mouse down, not predicted position.
+ let press=if m==0x0201&&QA_SCROLL_MOUSE_EXPECTED.with(|x|x.get()==w as usize){
+    let mut r=Rect::default();
+    if GetWindowRect(w,&mut r)!=0{state_of(GetParent(w)).and_then(|c|c.try_borrow().ok().map(|s|QaMouseDown{hwnd:w as usize,scroll:s.scroll,rect:[r.l,r.t,r.r,r.b],pressed:false,captured:false}))}else{None}
+ }else{None};
+ let ret=qa_scroll_original_child(w,m,a,b,id,data);
+ if let Some(mut p)=press{p.pressed=SendMessageW(w,0xf2,0,0)&4!=0;p.captured=qa_get_capture()==w;QA_SCROLL_MOUSE_DOWN.with(|x|x.set(Some(p)));}
+ qa_scroll_leave(w,q);ret
 }
 impl SettingsWindow{
  pub(crate) fn qa_scroll_select(&mut self,tab:usize,dark:bool,force_opaque:bool,first:bool)->Result<(),String>{
@@ -79,6 +107,19 @@ impl SettingsWindow{
    SendMessageW(h,0xf5,0,0);if let Inner::Modern(w)=&self.inner{if w.state.borrow().tab.index()!=tab{return Err("native BM_CLICK did not activate requested tab".into())}}let v=self.qa_scroll_view()?;SendMessageW(v.panel as H,WM_VSCROLL,6,0);SetFocus(h);
   }
   Ok(())
+ }
+ // The Interaction top card is intentionally text-only: there is no
+ // native child visible in its first viewport. Place the primary HWND QA
+ // at the first real opt-in control using native scrollbar line messages.
+ pub(crate) fn qa_scroll_seek_interaction(&self)->Result<(),String>{
+  let Inner::Modern(w)=&self.inner else{return Err("not modern".into())};
+  let (panel,target)={let s=w.state.borrow();let y=s.page.controls.iter().filter(|(_,r)|!r.is_empty()).map(|(_,r)|r.y).min().ok_or("Interaction has no native anchors")?;
+   (s.panel,(y-s.view_h/3).clamp(0,s.scroll_max))};
+  for _ in 0..512{let v=self.qa_scroll_view()?;
+   if v.scroll>=target||v.scroll==v.max{if v.anchors==0{return Err("Interaction setup has no actual visible child HWND anchor".into())}return Ok(())}
+   unsafe{SendMessageW(panel,WM_VSCROLL,1,0);}
+   if self.qa_scroll_view()?.scroll<=v.scroll{return Err("Interaction scrollbar setup failed to move".into())}
+  }Err("Interaction scrollbar setup exceeded bounded steps".into())
  }
  pub(crate) fn qa_scroll_synthetic_dpi(&mut self,dpi:u32)->Result<(),String>{unsafe{
   let w=self.hwnd().0;let mut mi:MonitorInfo=std::mem::zeroed();mi.size=std::mem::size_of::<MonitorInfo>()as u32;
@@ -137,29 +178,40 @@ impl SettingsWindow{
   unsafe{SendMessageW(h,0xf5,0,0);}
   if let Inner::Modern(w)=&self.inner{if w.state.borrow().pointer_preview.role!=role{return Err("native pointer role click did not select".into())}}Ok(())
  }
- // This functional check is intentionally synchronous: actual native button
- // messages, no timing claim. Its press must freeze visible position without
- // snapping to the outstanding wheel target, then release on the same HWND.
+ // Hosted OS-routed pointer input, not a physical hardware event.
+ // Real screen position, hit-test and capture state are verified separately.
  pub(crate) fn qa_scroll_mouse_bounds(&self,h:usize)->Result<[i32;4],String>{let mut r=Rect::default();if unsafe{GetWindowRect(h as H,&mut r)}==0{return Err("pressed card HWND geometry unavailable".into())}Ok([r.l,r.t,r.r,r.b])}
- pub(crate) fn qa_scroll_pointer_mouse_down(&self)->Result<(usize,usize,isize,i32,[i32;4]),String>{unsafe{
+ pub(crate) fn qa_scroll_pointer_mouse_down(&self)->Result<QaMouseRequest,String>{unsafe{
   let Inner::Modern(w)=&self.inner else{return Err("not modern".into())};
-  let (h,role,xy,before)={
-   let s=w.state.borrow();let mut view=Rect::default();GetClientRect(s.panel,&mut view);
+  let (h,role,main)={let s=w.state.borrow();let mut view=Rect::default();GetClientRect(s.panel,&mut view);
    let mut target=None;
    for id in pointer_page::ROLE_FIRST..=pointer_page::ROLE_LAST{
     let role=(id-pointer_page::ROLE_FIRST)as usize;if role==s.pointer_preview.role{continue}
     let h=s.child(id);let mut r=Rect::default();if h.is_null()||IsWindowVisible(h)==0||GetWindowRect(h,&mut r)==0{continue}
     let mut a=Point{x:r.l,y:r.t};let mut b=Point{x:r.r,y:r.b};
     if ScreenToClient(s.panel,&mut a)==0||ScreenToClient(s.panel,&mut b)==0||a.y<0||b.y>view.b||a.x<0||b.x>view.r{continue}
-    let mut c=Rect::default();if GetClientRect(h,&mut c)==0||c.w()<4||c.h()<4{continue}
-    let xy=((c.w()/2)as u16 as u32|(((c.h()/2)as u16 as u32)<<16))as isize;
-    target=Some((h,role,xy,s.scroll));break
+    if r.w()<10||r.h()<10{continue}target=Some((h,role,s.main));break
    }target.ok_or("no completely visible different pointer role for in-flight click")?
   };
-  let bounds=self.qa_scroll_mouse_bounds(h as usize)?;SendMessageW(h,0x0201,1,xy);Ok((h as usize,role,xy,before,bounds))
+  let mut original=Point{x:0,y:0};if qa_get_cursor(&mut original)==0{return Err("hosted GetCursorPos unavailable (input desktop may be inaccessible)".into())}
+  SetForegroundWindow(main);
+  let b=self.qa_scroll_mouse_bounds(h as usize)?;let p=Point{x:(b[0]+b[2])/2,y:(b[1]+b[3])/2};
+  let mut observed=Point{x:0,y:0};
+  if qa_set_cursor(p.x,p.y)==0||qa_get_cursor(&mut observed)==0||observed.x!=p.x||observed.y!=p.y||qa_window_from_point(p)!=h{
+   qa_set_cursor(original.x,original.y);return Err("hosted physical cursor move or actual WindowFromPoint hit-test unavailable".into())
+  }
+  QA_SCROLL_MOUSE_EXPECTED.with(|x|x.set(h as usize));QA_SCROLL_MOUSE_DOWN.with(|x|x.set(None));
+  if !qa_os_button(0x2){QA_SCROLL_MOUSE_EXPECTED.with(|x|x.set(0));qa_set_cursor(original.x,original.y);return Err("hosted SendInput left down rejected".into())}
+  Ok(QaMouseRequest{hwnd:h as usize,role,previous_x:original.x,previous_y:original.y})
  }}
- pub(crate) fn qa_scroll_pointer_mouse_up(&self,h:usize,role:usize,xy:isize)->Result<(),String>{
-  unsafe{SendMessageW(h as H,0x0202,0,xy);}
-  if let Inner::Modern(w)=&self.inner{if w.state.borrow().pointer_preview.role!=role{return Err("native same-card mouse release failed to select preview".into())}}Ok(())
+ pub(crate) fn qa_scroll_pointer_mouse_trace(&self)->Option<QaMouseDown>{QA_SCROLL_MOUSE_DOWN.with(|x|x.get())}
+ pub(crate) fn qa_scroll_pointer_mouse_up(&self)->Result<(),String>{unsafe{
+  if !qa_os_button(0x4){return Err("hosted SendInput left up rejected".into())}Ok(())
+ }}
+ pub(crate) fn qa_scroll_pointer_mouse_restore(&self,m:QaMouseRequest){unsafe{
+  QA_SCROLL_MOUSE_EXPECTED.with(|x|x.set(0));QA_SCROLL_MOUSE_DOWN.with(|x|x.set(None));qa_set_cursor(m.previous_x,m.previous_y);
+ }}
+ pub(crate) fn qa_scroll_pointer_role_selected(&self,role:usize)->bool{
+  if let Inner::Modern(w)=&self.inner{return w.state.borrow().pointer_preview.role==role}false
  }
 }

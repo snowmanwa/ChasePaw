@@ -13,7 +13,8 @@ foreach($pair in @(@('wnd_proc','qa_scroll_original_main'),@('panel_proc','qa_sc
 $motion=[regex]::Matches($t,'fn system_scroll_motion\(\)\s*->\s*bool\s*\{')
 if($motion.Count -gt 1){throw 'ambiguous system motion accessor'}
 if($motion.Count -eq 1){$t=$t.Insert($motion[0].Index+$motion[0].Length,'if let Some(v)=qa_scroll_motion_override(){return v;}')}
-$t += "`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scroll-ui.rs.inc'))
+$flag=if($motion.Count -eq 1){'true'}else{'false'}
+$t += "`npub(crate) const QA_SCROLL_HAS_ANIMATION:bool=$flag;`n"+[IO.File]::ReadAllText((Join-Path $PSScriptRoot 'scroll-ui.rs.inc'))
 [IO.File]::WriteAllText($p,$t)
 $p=(Resolve-Path 'src/app.rs').Path
 $t=[IO.File]::ReadAllText($p).Replace("`r`n","`n")
@@ -22,7 +23,7 @@ $after=@'
 fn run(&mut self,mut update_health:Option<&str>)->Result<(),String>{
   let mut scroll_qa=qa_scroll_app::Probe::new()?;
   loop{
-   if let Err(e)=scroll_qa.tick(self){let _=std::env::var_os("CHASEPAW_SCROLL_QA_OUT").map(|p|std::fs::write(std::path::PathBuf::from(p).join("failure.txt"),&e));return Err(e);}if self.quit{break;}
+   if let Err(e)=scroll_qa.tick(self){let _=std::env::var_os("CHASEPAW_SCROLL_QA_OUT").map(|p|std::fs::write(std::path::PathBuf::from(p).join("failure.txt"),&e));scroll_qa.release_mouse_on_qa_error(self);std::process::exit(2);}if self.quit{break;}
 '@
 $after=$after.Replace("`r`n","`n")
 $t=Replace-Once $t $anchor $after

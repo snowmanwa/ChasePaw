@@ -61,6 +61,10 @@ def analyze_case(d,c):
         status='DELIVERY_UNVERIFIED'
     elif int(c['layout_errors'])!=0:
         status='LAYOUT_FAIL'
+    elif scenario=='top_text':
+        # Text-only top card has no child HWND to observe. Record actual
+        # panel CPU paint + logical endpoint/scrollbar only, no smooth claim.
+        status='TEXT_ONLY_CPU_PATH' if panel and end==endpoint and c['scrollbar_pos_end']==c['scroll_end'] and any(e['scroll_after']==endpoint for e in panel) else 'TEXT_ONLY_PATH_FAIL'
     elif not a0 or not a1 or not changed:
         status='PHYSICAL_OFFSET_UNVERIFIED'
     elif c['scrollbar_pos_end']!=c['scroll_end']:
@@ -99,12 +103,15 @@ def analyze_case(d,c):
         timer_cpu_ms=duration(timers),changed_cpu_paint_interval_ms=pct([elapsed(b['end_us'],a['end_us']) for a,b in zip(changed,changed[1:])]))
 def agg(d):
     cases=[analyze_case(d,c) for c in read(d/'cases.csv')]
-    assert len(cases)==56,f"incomplete {len(cases)}/56"
+    assert len(cases)==58 and sum(c['scenario']=='top_text' for c in cases)==2,f"incomplete {len(cases)}/58 (56 primary + 2 top text)"
     controls={p.stem:p.read_text().strip() for p in d.glob('*.txt')}
     return dict(cases=cases,controls=controls)
 def gate(d,r,is_trial):
     qual=[]
     for c in r['cases']:
+        if c['scenario']=='top_text':
+            if c['result']!='TEXT_ONLY_CPU_PATH':qual.append(f"{c['case']}: {c['result']}")
+            continue
         if c['result']!='PASS_CPU_PATH':qual.append(f"{c['case']}: {c['result']}")
         if c['scenario']=='single':
             wanted='IMMEDIATE_FALLBACK' if c['anim_override']=='0' else ('SMOOTH_HWND_PAINT_PATH' if is_trial else 'IMMEDIATE_WHEEL')
@@ -128,7 +135,7 @@ def gate(d,r,is_trial):
         before=r['controls'].get('resize-before','');after=r['controls'].get('resize','')
         pre_size=re.search(r'viewport=(\d+x\d+)',before);post_size=re.search(r'viewport=(\d+x\d+)',after)
         if not pre_size or not post_size or pre_size.group(1)==post_size.group(1):qual.append('resize: changed native viewport UNVERIFIED')
-        if 'same_card_selected=true' not in r['controls'].get('mouse-after',''):qual.append('mouse: actual press/release selection unverified')
+        if 'PASS_OS_ROUTED_MOUSE' not in r['controls'].get('mouse-after','') or 'same_card_selected=true' not in r['controls'].get('mouse-after',''):qual.append('mouse: actual OS-routed held press/release selection unverified or failed ('+r['controls'].get('mouse-after','')+')')
         focus=r['controls'].get('focus-during-after','')
         if 'moved=true' not in focus:qual.append(f'focus during easing: queued TAB movement UNVERIFIED ({focus})')
     print(d,'case-result counts', {s:sum(c['result']==s for c in r['cases']) for s in set(c['result'] for c in r['cases'])},'gate',qual or 'PASS')
@@ -139,11 +146,15 @@ def gate(d,r,is_trial):
 if __name__=='__main__':
     both={};problems=[]
     for arg in sys.argv[1:]:
-        d=pathlib.Path(arg);data=agg(d);both[d.name]=data
+        d=pathlib.Path(arg)
+        try:data=agg(d)
+        except (FileNotFoundError,AssertionError) as e:
+            problems.append(f'{d.name}: incomplete evidence ({e})');continue
+        both[d.name]=data
         (d/'analysis.json').write_text(json.dumps(data,indent=2,ensure_ascii=False))
         failures=gate(d,data,d.name=='trial')
         # Baseline immediate path expected. Trial semantic failure is a hard QA failure.
-        if d.name=='trial':problems.extend(failures)
+        problems.extend(f'{d.name}: {x}' for x in failures)
     if 'base' in both and 'trial' in both:
         summary=[]
         for b,t in zip(both['base']['cases'],both['trial']['cases']):

@@ -27,7 +27,7 @@ mod qa_scroll_app {
    let t=micros(origin);let ok=unsafe{PostMessageW(v.panel as H,0x020a,(u32::from(delta as i16 as u16)<<16)as usize,v.xy)!=0};out.push(Queued{t,delta,ok});
   }out})
  }
- pub(super) struct Probe{dir:PathBuf,csv:std::fs::File,cases:Vec<Case>,index:usize,phase:u8,mark:Instant,origin:Instant,initial:Option<QaScrollView>,pre:[u64;5],sender:Option<thread::JoinHandle<Vec<Queued>>>,focus_steps:usize,focus_moves:usize,last_focus:usize,focus_bad:usize,actual:u32,mouse:Option<(usize,usize,isize,i32,[i32;4])>}
+ pub(super) struct Probe{dir:PathBuf,csv:std::fs::File,cases:Vec<Case>,index:usize,phase:u8,mark:Instant,origin:Instant,initial:Option<QaScrollView>,pre:[u64;5],sender:Option<thread::JoinHandle<Vec<Queued>>>,focus_steps:usize,focus_moves:usize,last_focus:usize,focus_bad:usize,actual:u32,mouse:Option<modern_settings::QaMouseRequest>,mouse_stationary:bool}
  impl Probe{
   pub(super) fn new()->Result<Self,String>{
    let dir=PathBuf::from(std::env::var_os("CHASEPAW_SCROLL_QA_OUT").ok_or("missing QA output path")?);std::fs::create_dir_all(&dir).map_err(|e|e.to_string())?;
@@ -44,7 +44,13 @@ mod qa_scroll_app {
    for dpi in [96,144,168,192]{for tab in 0..3{cases.push(Case{tab,dark:dpi%48!=0,opaque:true,dpi:Some(dpi),test:"tiny",anim:1,preview:-1});}}
    // Synthetic 175% geometry/timing only, actual OS DPI independently recorded.
    for tab in 0..3{for test in ["single","reverse"]{cases.push(Case{tab,dark:false,opaque:true,dpi:Some(168),test,anim:1,preview:-1});}}
-   let now=Instant::now();Ok(Self{dir,csv,cases,index:0,phase:0,mark:now,origin:now,initial:None,pre:[0;5],sender:None,focus_steps:0,focus_moves:0,last_focus:0,focus_bad:0,actual:96,mouse:None})
+   // Supplementary text-only top viewport. These two are intentionally
+   // CPU paint / logical endpoint diagnostics, not visible-HWND path gates.
+   for dpi in [None,Some(168)]{cases.push(Case{tab:2,dark:false,opaque:true,dpi,test:"top_text",anim:1,preview:-1});}
+   let now=Instant::now();Ok(Self{dir,csv,cases,index:0,phase:0,mark:now,origin:now,initial:None,pre:[0;5],sender:None,focus_steps:0,focus_moves:0,last_focus:0,focus_bad:0,actual:96,mouse:None,mouse_stationary:false})
+  }
+  pub(super) fn release_mouse_on_qa_error(&mut self,a:&App){
+   if let Some(m)=self.mouse.take(){if let Some(d)=a.dialog.as_ref(){let _=d.qa_scroll_pointer_mouse_up();d.qa_scroll_pointer_mouse_restore(m);}}
   }
   fn fail(&self,s:&str)->Result<(),String>{let _=std::fs::write(self.dir.join("failure.txt"),s);Err(s.into())}
   fn finish(&mut self,c:Case,v0:QaScrollView,v:QaScrollView,posts:&[Queued],events:&[modern_settings::QaScrollEvent],after:[u64;5],w:H,hz:u32,wall:u64)->Result<(),String>{
@@ -67,14 +73,14 @@ mod qa_scroll_app {
    let w=dialog.hwnd().0;
    match self.phase{
     1=>{if self.index>=self.cases.len(){modern_settings::qa_scroll_set_motion(1);dialog.qa_scroll_synthetic_dpi(self.actual)?;dialog.qa_scroll_select(1,false,true,true)?;self.phase=20;self.mark=Instant::now();return Ok(())}
-     let c=self.cases[self.index];modern_settings::qa_scroll_set_motion(c.anim);if let Some(dpi)=c.dpi{dialog.qa_scroll_synthetic_dpi(dpi)?;}dialog.qa_scroll_select(c.tab,c.dark,c.opaque,self.index==0)?;if c.tab==1{dialog.qa_scroll_pointer_role(c.preview.max(0)as usize)?;}self.mark=Instant::now();self.phase=2;}
+     let c=self.cases[self.index];modern_settings::qa_scroll_set_motion(c.anim);if let Some(dpi)=c.dpi{dialog.qa_scroll_synthetic_dpi(dpi)?;}else if dialog.qa_scroll_view()?.dpi!=self.actual{dialog.qa_scroll_synthetic_dpi(self.actual)?;}dialog.qa_scroll_select(c.tab,c.dark,c.opaque,self.index==0)?;if c.tab==2&&c.test!="top_text"{dialog.qa_scroll_seek_interaction()?;}if c.tab==1{dialog.qa_scroll_pointer_role(c.preview.max(0)as usize)?;}self.mark=Instant::now();self.phase=2;}
     2 if elapsed>=0.6=>{
      let c=self.cases[self.index];let v=dialog.qa_scroll_view()?;let before=stats()?;self.pre=before;
      if v.max<=0||matches!(c.test,"single"|"reverse"|"mixed"|"paced100"|"paced50")&&v.max<48{self.finish(c,v,v,&[],&[],before,w,hz,0)?;self.index+=1;self.phase=1;return Ok(())}
      let (steps,period)=match c.test{
       "steady"=>{let n=(v.max/48).clamp(1,8)as usize;let repeats=(180/(n*2)).max(1);let delta=if v.max<48{-((v.max*120/48).max(3))}else{-120};let mut s=Vec::new();for _ in 0..repeats{s.extend(std::iter::repeat(delta).take(n));s.extend(std::iter::repeat(-delta).take(n));}(s,16_667)},
       "paced100"|"paced50"=>{let n=(v.max/48).clamp(1,4)as usize;let repeats=(24/(n*2)).max(1);let mut s=Vec::new();for _ in 0..repeats{s.extend(std::iter::repeat(-120).take(n));s.extend(std::iter::repeat(120).take(n));}(s,if c.test=="paced100"{100_000}else{50_000})},
-      "tiny"=>(vec![-1;120],3_000),"quarter"=>(vec![-30;4],16_667),"single"=>(vec![-120],16_667),"reverse"=>(vec![-120,120],60_000),"mixed"=>(vec![-120,30,90],60_000),_=>return self.fail("bad scroll QA case"),
+      "tiny"=>(vec![-1;120],3_000),"quarter"=>(vec![-30;4],16_667),"single"|"top_text"=>(vec![-120],16_667),"reverse"=>(vec![-120,120],60_000),"mixed"=>(vec![-120,30,90],60_000),_=>return self.fail("bad scroll QA case"),
      };
      self.origin=Instant::now();modern_settings::qa_scroll_begin(self.origin);self.initial=Some(v);self.sender=Some(injector(v,self.origin,steps,period));self.mark=Instant::now();self.phase=3;}
     3=>{if self.sender.as_ref().is_some_and(|s|s.is_finished()){self.mark=Instant::now();self.phase=4;}else if elapsed>20.{return self.fail("wheel producer timed out");}}
@@ -106,13 +112,38 @@ mod qa_scroll_app {
      std::fs::write(self.dir.join("focus-during-after.txt"),format!("focus={} moved={} panel={} visible={}\n",v.focus,v.focus!=self.last_focus,v.focus_panel,v.focus_visible)).map_err(|e|e.to_string())?;
      self.last_focus=0;dialog.qa_scroll_select(1,false,true,true)?;dialog.qa_scroll_pointer_role(0)?;let v=dialog.qa_scroll_view()?;
      unsafe{PostMessageW(v.panel as H,0x020a,((-120i16)as u16 as usize)<<16,v.xy);}self.phase=29;self.mark=Instant::now();}
-    29 if elapsed>=0.045=>{let q=dialog.qa_scroll_pointer_mouse_down()?;std::fs::write(self.dir.join("mouse-before.txt"),format!("scroll={} role={} hwnd={} rect={:?}\n",q.3,q.1,q.0,q.4)).map_err(|e|e.to_string())?;
-     self.mouse=Some(q);self.phase=30;self.mark=Instant::now();}
-    30 if elapsed>=0.3=>{let(h,role,xy,before,rect)=self.mouse.take().ok_or("missing pointer press")?;let v=dialog.qa_scroll_view()?;
-     if v.scroll!=before||dialog.qa_scroll_mouse_bounds(h)?!=rect{return self.fail("animation moved pressed native child before mouse release")}
-     dialog.qa_scroll_pointer_mouse_up(h,role,xy)?;
-     std::fs::write(self.dir.join("mouse-after.txt"),format!("scroll={} same_card_selected=true role={} stationary_rect={:?}\n",v.scroll,role,rect)).map_err(|e|e.to_string())?;
-     dialog.qa_scroll_pointer_role(0)?;dialog.qa_scroll_select(1,false,true,true)?;self.phase=10;self.mark=Instant::now();}
+    29 if elapsed>=0.045=>{
+     if !modern_settings::QA_SCROLL_HAS_ANIMATION{
+      // Baseline is already at its final offset; not an in-flight press.
+      dialog.qa_scroll_pointer_role(1)?;
+      std::fs::write(self.dir.join("mouse-after.txt"),"BASELINE_NO_EASING; native BM_CLICK selected role; no actual held mouse claim").map_err(|e|e.to_string())?;
+      dialog.qa_scroll_pointer_role(0)?;dialog.qa_scroll_select(1,false,true,true)?;self.phase=10;self.mark=Instant::now();
+     }else{match dialog.qa_scroll_pointer_mouse_down(){
+      Ok(q)=>{self.mouse=Some(q);self.phase=30;self.mark=Instant::now();}
+      Err(e)=>{std::fs::write(self.dir.join("mouse-after.txt"),format!("UNVERIFIED_HOSTED_OS_INPUT: {e}")).map_err(|e|e.to_string())?;
+       dialog.qa_scroll_select(1,false,true,true)?;self.phase=10;self.mark=Instant::now();}
+     }}}
+    30 if elapsed>=0.3=>{
+     let m=self.mouse.ok_or("missing pointer input request")?;let v=dialog.qa_scroll_view()?;
+     if let Some(p)=dialog.qa_scroll_pointer_mouse_trace(){
+      self.mouse_stationary=p.hwnd==m.hwnd&&p.pressed&&p.captured&&v.scroll==p.scroll&&dialog.qa_scroll_mouse_bounds(m.hwnd)?==p.rect;
+      std::fs::write(self.dir.join("mouse-before.txt"),format!("scroll={} hwnd={} pressed={} captured={} rect={:?}\n",p.scroll,p.hwnd,p.pressed,p.captured,p.rect)).map_err(|e|e.to_string())?;
+     }else{self.mouse_stationary=false;}
+     if let Err(e)=dialog.qa_scroll_pointer_mouse_up(){
+      dialog.qa_scroll_pointer_mouse_restore(m);self.mouse=None;
+      std::fs::write(self.dir.join("mouse-after.txt"),format!("UNVERIFIED_HOSTED_OS_INPUT: {e}")).map_err(|e|e.to_string())?;
+      dialog.qa_scroll_select(1,false,true,true)?;self.phase=10;self.mark=Instant::now();
+     }else{self.phase=31;self.mark=Instant::now();}
+    }
+    31 if elapsed>=0.3=>{
+     let m=self.mouse.take().ok_or("missing pointer input release")?;let v=dialog.qa_scroll_view()?;
+     let trace=dialog.qa_scroll_pointer_mouse_trace();
+     let selected=dialog.qa_scroll_pointer_role_selected(m.role);
+     let post_stable=trace.is_some_and(|p|v.scroll==p.scroll&&dialog.qa_scroll_mouse_bounds(m.hwnd).ok()==Some(p.rect));
+     std::fs::write(self.dir.join("mouse-after.txt"),format!("{} scroll={} same_card_selected={} role={} pre_release_stationary={} post_release_stationary={} observed_down={}\n",if trace.is_none(){"UNVERIFIED_HOSTED_OS_INPUT"}else if selected&&self.mouse_stationary&&post_stable{"PASS_OS_ROUTED_MOUSE"}else{"FAIL_HELD_CARD"},v.scroll,selected,m.role,self.mouse_stationary,post_stable,trace.is_some())).map_err(|e|e.to_string())?;
+     dialog.qa_scroll_pointer_mouse_restore(m);
+     dialog.qa_scroll_pointer_role(0)?;dialog.qa_scroll_select(1,false,true,true)?;self.phase=10;self.mark=Instant::now();
+    }
     10 if elapsed>=0.15=>{let v=dialog.qa_scroll_view()?;if self.last_focus!=0&&v.focus!=self.last_focus{self.focus_moves+=1;}if v.focus_panel&&!v.focus_visible{self.focus_bad+=1;}self.last_focus=v.focus;
      if self.focus_steps>=40||v.focus==0{let result=format!("queued_tab_steps={} focus_moves={} focus_outside_view={} status={}\n",self.focus_steps,self.focus_moves,self.focus_bad,if self.focus_moves==0{"UNVERIFIED"}else if self.focus_bad!=0{"FAIL"}else{"PASS_HWND_FOCUS"});
       std::fs::write(self.dir.join("focus.txt"),result).map_err(|e|e.to_string())?;self.phase=11;self.mark=Instant::now();}
