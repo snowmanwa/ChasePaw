@@ -1,0 +1,89 @@
+name: ChasePaw v1.4.1 verified draft staging only
+on:
+  push:
+    branches: ['qa/v141-release-draft']
+permissions:
+  contents: write
+  actions: read
+env:
+  SOURCE: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
+  FINAL: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
+  STAGE_RUN: "53314543012"
+  TAG: v1.4.1
+jobs:
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: 02dc66c2b72398f6600a0e65aeb5354a63a72b3c
+          path: final
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          github-token: ${{ github.token }}
+          run-id: 53314543012
+          name: v141-exact-release-assets-staged
+          path: release-assets
+      - name: Verify accepted workflow, immutable build inputs and exact asset identities
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1516715242
+          test "$GITHUB_REPOSITORY" = snowmanwa/ChasePaw
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STAGE_RUN" --jq .conclusion)" = success
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$STAGE_RUN" --jq .head_sha)" = 088f340665ba560eefd04d1d2e323ce52670c7aa
+          test "$(git -C final rev-parse HEAD)" = "$FINAL"
+          test "$(git -C final rev-parse HEAD^{tree})" = db9a14678e98cdf2e42047ad84d126f0ed6ddd40
+          test "$(git -C final rev-parse "$SOURCE^{tree}")" = db9a14678e98cdf2e42047ad84d126f0ed6ddd40
+          python final/tools/release/assemble.py --verify --root final --out release-assets --source "$SOURCE"
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          python .github/qa/v141-release/finalize.py
+          (cd release-assets && sha256sum -c SHA256SUMS.txt)
+          python - <<'PY'
+          import hashlib,pathlib
+          expected=[{"name":"CatCursor-Rust-v1.4.1-Windows-arm64.exe","size":5932032,"digest":"sha256:80bc7a0c4c2b130c883bf9eda8325485674c79521b6e151b345f077e7df4fe7e"},{"name":"CatCursor-Rust-v1.4.1-Windows-x64.exe","size":6640640,"digest":"sha256:fa625ed12fc348d4f3269bd74fd7fba4e5d7e62089d6fda60382c71e535cc393"},{"name":"ChasePaw-v1.4.1-Windows-arm64-Setup.exe","size":5657065,"digest":"sha256:f0ea2ee6eebe9c94618782671d2581ed1d3be8d28f94fdef601ac2793be7d755"},{"name":"ChasePaw-v1.4.1-Windows-arm64.exe","size":5932032,"digest":"sha256:80bc7a0c4c2b130c883bf9eda8325485674c79521b6e151b345f077e7df4fe7e"},{"name":"ChasePaw-v1.4.1-Windows-arm64.zip","size":4034661,"digest":"sha256:986033d617eefc401c73e00dece6f27dedcbf79d7bd7ab39c6a90aa5ef300b3d"},{"name":"ChasePaw-v1.4.1-Windows-x64-Setup.exe","size":5792228,"digest":"sha256:be149c4e3841e6a563cf5a12d302130780c18e75249f3f3bcc3591a675a0ad3e"},{"name":"ChasePaw-v1.4.1-Windows-x64.exe","size":6640640,"digest":"sha256:fa625ed12fc348d4f3269bd74fd7fba4e5d7e62089d6fda60382c71e535cc393"},{"name":"ChasePaw-v1.4.1-Windows-x64.zip","size":4181893,"digest":"sha256:ef83d4c514a12be0653343d41690b1ac58f1bd130cc8009ff5789a849c318d11"},{"name":"SHA256SUMS.txt","size":1094,"digest":"sha256:d69dd316c8315764c8b96bbd14758ae34b18e5925da8542e6eac586270c2b190"},{"name":"THIRD-PARTY-LICENSES-arm64.txt","size":266090,"digest":"sha256:c2c596c33ee68596d38bdd4c8cc3a5b8f4916b4cb72ebe07b4d89bdbb4068863"},{"name":"THIRD-PARTY-LICENSES-x64.txt","size":266088,"digest":"sha256:93487ceccf314a5d3b6ff1ff5f14c5766992ff65e17c51318e559dfe30160839"},{"name":"build-manifest.json","size":10219,"digest":"sha256:6701d5d45680b11a863663fe663d3db31cadc372b84a27ba2512d5eaa4cf4268"}]
+          actual=[{'name':p.name,'size':p.stat().st_size,'digest':'sha256:'+hashlib.sha256(p.read_bytes()).hexdigest()} for p in sorted(pathlib.Path('release-assets').iterdir())]
+          assert actual==expected
+          print('INDEPENDENT_EXPECTED_12_FINAL_ASSETS_MATCH')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: v141-final-release-assets
+          path: release-assets/
+          if-no-files-found: error
+      - name: Stage exact v1.4.1 tag and fully uploaded DRAFT (never publish)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = 92234201f53f3b420c0810d2682b28a8576fe8de
+          git -C final merge-base --is-ancestor 92234201f53f3b420c0810d2682b28a8576fe8de "$FINAL"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$TAG" --jq "[.[]|select(.ref == \"refs/tags/$TAG\")] | length")" = 0
+          test -z "$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" --jq ".[]|select(.tag_name==\"$TAG\")|.id")"
+          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$FINAL" --jq '{ref,sha:.object.sha}'
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$FINAL"
+          gh release create "$TAG" release-assets/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "ChasePaw v1.4.1" --notes-file final/docs/RELEASE-v1.4.1.md --latest=false
+          for i in 1 2 3 4 5; do
+            id="$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq ".[]|select(.tag_name==\"$TAG\")|.id")"
+            if test -n "$id"; then
+              gh api "repos/$GITHUB_REPOSITORY/releases/$id" > draft.json
+              if python .github/qa/v141-release/verify-draft.py; then exit 0; fi
+            fi
+            sleep 3
+          done
+          echo 'Draft metadata or assets did not validate; leave unpublished for inspection.'
+          exit 1
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: v141-draft-evidence
+          path: |
+            draft.json
+            source-equivalence.json
