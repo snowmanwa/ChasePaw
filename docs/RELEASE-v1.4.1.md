@@ -16,7 +16,7 @@
 |---|---|
 | 原生 x64 / ARM64 | [完整平滑候选](https://github.com/snowmanwa/ChasePaw/actions/runs/53305669188) 各 67 项通过、0 失败、1 明确忽略；包括真实 HWND 四页、滚轮反向及按下几何。 |
 | 滚动 | [同机配对](https://github.com/snowmanwa/ChasePaw/actions/runs/53308744338) 通过，真实 96 DPI，布局测试含模拟 175%；CPU 绘制与输入路径证据，并非物理 DWM 合成／显示帧验证。 |
-| 静置与关窗 | [独立配对](https://github.com/snowmanwa/ChasePaw/actions/runs/53310457084) 通过；完整烘焙就绪后关窗 60 秒主进程私有内存中位数 11.24→11.37 MiB（即时滚动→平滑滚动）。活动滚动 CPU 增加，不作普适性能保证。 |
+| 静置与关窗 | [独立配对](https://github.com/snowmanwa/ChasePaw/actions/runs/53310457084) 通过；完整烘焙就绪后关窗 60 秒时主进程私有内存读数 11.24→11.37 MiB（即时滚动→平滑滚动）。活动滚动 CPU 增加，不作普适性能保证。 |
 | 完整缓存与子进程 | [冷烘焙生命周期](https://github.com/snowmanwa/ChasePaw/actions/runs/53300156790)、[快速切换复验](https://github.com/snowmanwa/ChasePaw/actions/runs/53301331781)、[旧淘汰阈值复验](https://github.com/snowmanwa/ChasePaw/actions/runs/53300283852)。黑猫/三花德文冷烘焙、黑猫回切命中、强杀及权限错误、快速切换回收均有独立实测；短时父子总内存仍可能上升。 |
 | 手动清理 | [真实设置按钮与原生弹窗](https://github.com/snowmanwa/ChasePaw/actions/runs/53305449280) full/demand 两场景通过。取消不清理，确认停止真实子进程或按需 actor，保留非缓存、偏好与 junction，关窗 120 秒和重启后无写入。历史命名测试使用标记文件，并非所有旧格式真实文件；未注入真实 ACL 拒绝。 |
 
@@ -40,7 +40,7 @@
 
 - [Native x64 and ARM64](https://github.com/snowmanwa/ChasePaw/actions/runs/53305669188): 67 passed, zero failed, one explicitly ignored each, including actual HWND settings and wheel reversal/held-control geometry.
 - [Paired scroll](https://github.com/snowmanwa/ChasePaw/actions/runs/53308744338): same hosted runner, actual 96 DPI with synthetic 175% layout cases; CPU paint/input-path evidence, not physical DWM presentation.
-- [Idle and close](https://github.com/snowmanwa/ChasePaw/actions/runs/53310457084): in full-bake-ready tests, median main-process private memory 60 seconds after closing settings was 11.24→11.37 MiB (immediate→smooth); active scrolling increases CPU work.
+- [Idle and close](https://github.com/snowmanwa/ChasePaw/actions/runs/53310457084): in full-bake-ready tests, main-process private-memory reading at 60 seconds after closing settings was 11.24→11.37 MiB (immediate→smooth); active scrolling increases CPU work.
 - [Cold-bake lifecycle](https://github.com/snowmanwa/ChasePaw/actions/runs/53300156790), [rapid cancellation retest](https://github.com/snowmanwa/ChasePaw/actions/runs/53301331781) and [old eviction threshold checks](https://github.com/snowmanwa/ChasePaw/actions/runs/53300283852) cover real child processes, disk cache hit, cancelled work and failure containment.
 - [Actual cleanup modal and restart](https://github.com/snowmanwa/ChasePaw/actions/runs/53305449280): full/demand passed including cancellation, stopped writer, preserved unrelated/preferences/junction and no rebuild after 120 s and restart. Historical schema-name markers were not real old payloads; real ACL-denial injection was not performed.
 

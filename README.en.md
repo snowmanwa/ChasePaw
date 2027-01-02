@@ -21,7 +21,7 @@ The first two clips come from actual native Windows rendering with controlled in
 - Native system Mica on eligible Windows 11 settings windows, with an opaque native fallback otherwise. All four tabs, light/dark themes and one-click cursor recovery remain. Time-based smooth scrolling preserves high-resolution wheel remainder and reversal distance, and stabilizes a control under a held click.
 - Persistent disk frame caching by effective animal identity, size, renderer and architecture; no automatic eviction of valid disk caches. Previous in-memory animal resources are released on selection changes; older cache formats without trustworthy identity are retained but may require an initial rebuild.
 - Full cold baking runs in a short-lived separate process. Performance settings show recognized cache count and logical size; explicit cleanup stops writers, switches to live rendering and stays in live mode until caching is manually enabled again.
-- Same-runner hosted Windows tests cover native scrolling, cache reuse, cold-bake cancellation and cleanup. In the full-bake-ready comparison, median main-process private memory 60 seconds after closing settings was 11.24→11.37 MiB (immediate→smooth); active scrolling incurs additional CPU. See the [validation scope](docs/RELEASE-v1.4.1.md#english), not a guarantee for physical devices.
+- Same-runner hosted Windows tests cover native scrolling, cache reuse, cold-bake cancellation and cleanup. In the full-bake-ready comparison, main-process private-memory reading at 60 seconds after closing settings was 11.24→11.37 MiB (immediate→smooth); active scrolling incurs additional CPU. See the [validation scope](docs/RELEASE-v1.4.1.md#english), not a guarantee for physical devices.
 
 ## What's new in v1.4.0
 
