@@ -65,9 +65,14 @@ jobs:
           foreach($filter in @('cache_identity::','cache::','pet::','modern_settings::','settings_preview','startup_asset_tests','update_download::','update_install::','updates::','cursor_theme_format::')){
             $log="proof/test-$($filter.Replace(':','_')).log"
             cargo test --locked --release --target $env:TARGET --bin CatCursorRust $filter -- --test-threads=1 --nocapture 2>&1|Tee-Object $log
-            $rc=$LASTEXITCODE;$sum=@(Get-Content $log|Where-Object{$_ -match '^test result: ok\. [1-9][0-9]* passed; 0 failed;'})
-            if($rc -ne 0 -or $sum.Count -ne 1){throw "Native test failed: $filter"}
-            $null=$sum[0] -match '(\d+) passed';$count += [int]$Matches[1];$assertions += @{filter=$filter;exit=$rc;summary=$sum}
+            $rc=$LASTEXITCODE
+            # Native updater tests launch fixture child test processes, each with its
+            # own summary. Check every emitted summary for failure and count only the
+            # final outer harness result, not nested helper fixture duplicates.
+            $all=@(Get-Content $log|Where-Object{$_ -match '^test result: '})
+            if($rc -ne 0 -or $all.Count -lt 1 -or @($all|Where-Object{$_ -notmatch '^test result: ok\. [1-9][0-9]* passed; 0 failed;'}).Count -ne 0){throw "Native test failed: $filter"}
+            $sum=@($all[-1])
+            $null=$sum[0] -match '(\d+) passed';$count += [int]$Matches[1];$assertions += @{filter=$filter;exit=$rc;summary=$sum;nested_summary_count=($all.Count-1)}
           }
           if($count -lt 67 -or (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -cne $sha){throw 'Native tests or immutable EXE gate failed'}
           $assertions|ConvertTo-Json -Depth 5 | Set-Content proof/native-assertions.json
