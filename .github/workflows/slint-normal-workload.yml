@@ -1,0 +1,42 @@
+name: QA · optional stage2 normal prototype workload (not release)
+on:
+  push:
+    branches: [qa/slint-normal-workload]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  own-hwnd-workload:
+    if: github.ref == 'refs/heads/qa/slint-normal-workload'
+    runs-on: windows-2025
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      # Freeze the exact build artifact to avoid comparing a diagnostic or different executable.
+      - uses: actions/download-artifact@v4
+        with:
+          name: ChasePaw-Slint-Stage2-Pointer-Interaction-Win-x64
+          path: source-artifact
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          run-id: 53314736133
+          repository: snowmanwa/ChasePaw
+      - name: Normal Entry HWND workload, isolated LOCALAPPDATA
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=(New-Item -ItemType Directory evidence-normal-workload).FullName
+          "Artifact source run 53314736133; source build commit 35c2bc31d95cd3f1b435490e6f0e27777ff29071" | Set-Content "$out/source.txt"
+          $files=@(Get-ChildItem source-artifact -Recurse -File -Filter 'ChasePaw-Slint-Stage2-Pointer-Interaction-x64.exe')
+          if($files.Count -ne 1){throw 'exact normal prototype EXE missing or ambiguous'}
+          ./.github/qa/measure-slint-stage2-normal-workload.ps1 -Exe $files[0].FullName -Out $out -Seconds 12
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: ChasePaw-Slint-Stage2-normal-own-hwnd-workload
+          path: evidence-normal-workload/
+          retention-days: 14
+          if-no-files-found: error
+
