@@ -47,11 +47,48 @@ mod native {
     #[repr(C)]
     #[derive(Default)]
     struct Rect { left:i32,top:i32,right:i32,bottom:i32 }
+    #[repr(C)]
+    struct Point {x:i32,y:i32}
+    struct OwnWindow {pid:u32,hwnd:isize,area:i64}
     #[link(name="user32")]
     extern "system" {
         fn SystemParametersInfoW(action:u32,param:u32,pv:*mut c_void,flags:u32)->i32;
         fn GetDpiForSystem()->u32;
         fn GetSystemMetricsForDpi(index:i32,dpi:u32)->i32;
+        fn EnumWindows(callback:Option<unsafe extern "system" fn(isize,isize)->i32>,param:isize)->i32;
+        fn GetWindowThreadProcessId(hwnd:isize,pid:*mut u32)->u32;
+        fn IsWindowVisible(hwnd:isize)->i32;
+        fn GetClientRect(hwnd:isize,rect:*mut Rect)->i32;
+        fn ClientToScreen(hwnd:isize,point:*mut Point)->i32;
+        fn PostMessageW(hwnd:isize,message:u32,wparam:usize,lparam:isize)->i32;
+    }
+    unsafe extern "system" fn own_window(hwnd:isize,param:isize)->i32{
+        let search=unsafe{&mut *(param as *mut OwnWindow)};
+        let mut owner=0u32;let mut r=Rect::default();
+        if unsafe{GetWindowThreadProcessId(hwnd,&mut owner)}!=0 && owner==search.pid &&
+            unsafe{IsWindowVisible(hwnd)}!=0 && unsafe{GetClientRect(hwnd,&mut r)}!=0
+        {
+            let area=(r.right-r.left) as i64*(r.bottom-r.top) as i64;
+            if area>search.area{search.area=area;search.hwnd=hwnd;}
+        }
+        1
+    }
+    pub fn post_native_wheel(ui:&super::SettingsWindow,delta:i16)->bool{
+        let mut search=OwnWindow{pid:std::process::id(),hwnd:0,area:0};
+        unsafe{EnumWindows(Some(own_window),(&mut search as *mut OwnWindow) as isize);}
+        if search.hwnd==0{return false;}
+        // No global SendInput, no movement of the user's pointer; target only our HWND.
+        let scale=ui.window().scale_factor();
+        let size=ui.window().size();
+        let x=(size.width as f32-70.*scale).round() as i32;
+        let y=(105.*scale).round() as i32;
+        let mut screen=Point{x,y};
+        if unsafe{ClientToScreen(search.hwnd,&mut screen)}==0{return false;}
+        let pack=|x:i32,y:i32|((x as u16 as u32)|((y as u16 as u32)<<16)) as isize;
+        let move_ok=unsafe{PostMessageW(search.hwnd,0x0200,0,pack(x,y))}!=0;
+        let wp=(delta as u16 as usize)<<16;
+        move_ok&&unsafe{PostMessageW(search.hwnd,0x020A,wp,pack(screen.x,screen.y))}!=0
+
     }
     pub fn system_reduce_motion()->bool{
         let mut animations=0i32;
@@ -90,7 +127,7 @@ fn fit_dips(work_w:i32,work_h:i32,frame_w:i32,frame_h:i32,margin:i32,scale:f32)-
     // If a monitor is smaller than the minimum layout even after frame removal,
     // retain accessible layout and report that physical environment separately.
     (((work_w-frame_w-2*margin) as f32/scale).floor().clamp(820.,1120.),
-     ((work_h-frame_h-2*margin) as f32/scale).floor().clamp(540.,720.))
+     ((work_h-frame_h-2*margin) as f32/scale).floor().clamp(500.,720.))
 }
 #[cfg(windows)] use native::system_reduce_motion;
 #[cfg(not(windows))]
@@ -114,6 +151,8 @@ struct Qa {
     notes:Vec<String>,
     scroll_start:Option<Instant>,
     stream_start:Option<Instant>,
+    native_single:Vec<(f64,f32)>,
+    native_start:Option<Instant>,
     stream_samples:Vec<(f64,f32)>,
 }
 fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<dyn std::error::Error>> {
@@ -131,7 +170,8 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
         let Some(ui)=weak.upgrade() else {let _=slint::quit_event_loop();return;};
         let mut q=s.borrow_mut();let t=start.elapsed().as_millis();let(w,h)=logical_size(&ui);
         let left=panel_left(&ui);let panel=w-left-45.0;
-        if q.step>=17 && q.step<=26 {
+        if q.step==17 { if let Some(start)=q.native_start {q.native_single.push((start.elapsed().as_secs_f64()*1000.,ui.get_scroll_pos()));} }
+        if q.step>=19 && q.step<=26 {
             if let Some(start)=q.stream_start {q.stream_samples.push((start.elapsed().as_secs_f64()*1000.,ui.get_scroll_pos()));}
         }
         if q.step==3 {
@@ -149,9 +189,9 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 if let Ok(expect_motion)=std::env::var("CHASEPAW_QA_EXPECT_MOTION") {
                     expect(&mut q,"actual SPI reduced-motion state matches disposable QA mode",ui.get_reduce_motion()==(expect_motion=="reduced"));
                 }
-                let (fw,fh)=fit_dips(1920,1032,28,58,7,1.75);
+                let (fw,fh)=fit_dips(1920,996,42,82,7,1.75);
                 expect(&mut q,"fit math 1920x1080 / 175% respects workarea and frame",
-                    fw>=820. && fh>=540. && (fw*1.75).ceil() as i32+28+14<=1920 && (fh*1.75).ceil() as i32+58+14<=1032);
+                    fw>=820. && fh>=500. && (fw*1.75).ceil() as i32+42+14<=1920 && (fh*1.75).ceil() as i32+82+14<=996);
                 expect(&mut q,"appearance is scrollable",ui.get_scroll_limit()>24.0);
                 snap(&mut q,&ui,&d,"01-dark-appearance-top");
                 click(&ui,left+14.0+1.5*(panel-72.0)/5.0+11.0,86.0+76.0+49.0);
@@ -180,7 +220,9 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 expect(&mut q,"single wheel moves 48 DIP",(final_pos-first-48.).abs()<1.5);
                 expect(&mut q,"wheel motion monotonic",monotonic);
                 q.notes.push(format!("wheel initial={first:.3} final={final_pos:.3} distinct_intermediate={interiors} first_change_ms={first_change:?} settle_ms={settle:?} max_adjacent_jump_dip={max_jump:.3}; scene offset samples not DWM presents"));
-                if !ui.get_reduce_motion(){expect(&mut q,"multiple intermediate offsets (motion allowed)",interiors>=2);}
+                // WindowEvent::PointerScrolled is intentionally Cancelled phase in Slint
+                // 1.19.1. This direct-scene path is not the native mousewheel animation gate.
+                q.notes.push("Direct scene wheel: Slint public API uses Cancelled phase; smoothness is tested through actual Win32 WM_MOUSEWHEEL below.".into());
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("scroll-offset.csv"),csv);
                 wheel(&ui,-(ui.get_scroll_limit()-ui.get_scroll_pos()));q.step+=1;
@@ -226,11 +268,11 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
             }
             11 if t>=3770=>{
                 expect(&mut q,"About closed",!ui.get_show_about());
-                ui.window().set_size(LogicalSize::new(840.,560.));q.step+=1;
+                ui.window().set_size(LogicalSize::new(840.,500.));q.step+=1;
             }
             12 if t>=4200=>{
                 q.notes.push(format!("resized physical={}x{} scale={}",ui.window().size().width,ui.window().size().height,ui.window().scale_factor()));
-                expect(&mut q,"compact resize reaches requested logical bounds",(w-840.).abs()<3.0&&(h-560.).abs()<3.0);
+                expect(&mut q,"compact resize reaches requested logical bounds",(w-840.).abs()<3.0&&(h-500.).abs()<3.0);
                 snap(&mut q,&ui,&d,"07-compact-resized");
                 click(&ui,left+14.0+1.5*(panel-72.0)/5.0+11.0,86.0+76.0+49.0);
                 q.step+=1;
@@ -248,31 +290,81 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
                 wheel(&ui,ui.get_scroll_pos());q.step+=1;
             }
             16 if t>=5900=>{
-                expect(&mut q,"compact stream starts at top",ui.get_scroll_pos()<1.5);
-                q.stream_start=Some(Instant::now());q.stream_samples.push((0.,ui.get_scroll_pos()));
-                wheel(&ui,-48.0);q.step+=1;
-            }
-            17 if t>=5950=>{wheel(&ui,-48.0);q.step+=1;}
-            18 if t>=6000=>{wheel(&ui,-48.0);q.step+=1;}
-            19 if t>=6700=>{
-                expect(&mut q,"continuous 3x48 DIP settled",(ui.get_scroll_pos()-144.).abs()<1.5);
-                wheel(&ui,48.0);q.step+=1;
-            }
-            20 if t>=6750=>{wheel(&ui,48.0);q.step+=1;}
-            21 if t>=6800=>{wheel(&ui,48.0);q.step+=1;}
-            22 if t>=7500=>{
-                expect(&mut q,"continuous reverse 3x48 DIP returns to top",ui.get_scroll_pos()<1.5);
-                wheel(&ui,-48.0);q.step+=1;
-            }
-            23 if t>=7560=>{
-                expect(&mut q,"reverse while moving has already advanced",ui.get_scroll_pos()>0.5);
-                wheel(&ui,48.0);q.step+=1;
-            }
-            24 if t>=8250=>{
-                expect(&mut q,"in-flight reversal preserves net input",ui.get_scroll_pos()<1.5);
+                expect(&mut q,"compact native wheel starts at top",ui.get_scroll_pos()<1.5);
+                q.native_start=Some(Instant::now());q.native_single.push((0.,ui.get_scroll_pos()));
+                #[cfg(windows)] expect(&mut q,"posted wheel to own native HWND",native::post_native_wheel(&ui,-120));
                 q.step+=1;
             }
-            25 if t>=8350=>{
+            17 if t>=6600=>{
+                let final_pos=ui.get_scroll_pos();
+                let mut offsets=q.native_single.iter().filter(|(_,p)|*p>0.5&&*p<final_pos-0.5).map(|(_,p)|(*p*2.).round() as i32).collect::<Vec<_>>();
+                offsets.sort_unstable();offsets.dedup();
+                let jump=q.native_single.windows(2).fold(0.0f32,|v,w|v.max((w[1].1-w[0].1).abs()));
+                let first=q.native_single.iter().find(|(_,p)|*p>0.5).map(|(ms,_)|*ms);
+                let settle=q.native_single.iter().find(|(_,p)|*p>0.5 && (final_pos-*p).abs()<0.5).map(|(ms,_)|*ms);
+                let mono=q.native_single.windows(2).all(|w|w[1].1+0.5>=w[0].1);
+                expect(&mut q,"native Winit notch settles 60 DIP",(final_pos-60.).abs()<1.5);
+                expect(&mut q,"native Winit notch monotonic",mono);
+                if ui.get_reduce_motion(){
+                    expect(&mut q,"native reduced-motion wheel one direct step",offsets.is_empty()&&jump>=58.);
+                }else{
+                    expect(&mut q,"native animation-enabled wheel has multiple distinct intermediate offsets",offsets.len()>=2&&jump<58.);
+                }
+                q.notes.push(format!("native WM_MOUSEWHEEL 120 delta => 60 DIP (Winit LineDelta x60): final={final_pos:.3} distinct_intermediate={} first_ms={first:?} settle_ms={settle:?} max_adjacent_dip={jump:.3}; native queue, not physical mouse or DWM present",offsets.len()));
+                let csv=String::from("elapsed_ms,offset_dip\n")+&q.native_single.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
+                let _=fs::write(d.join("native-wheel-offset.csv"),csv);
+                #[cfg(windows)] expect(&mut q,"posted reverse notch",native::post_native_wheel(&ui,120));
+                q.step+=1;
+            }
+            18 if t>=7300=>{
+                expect(&mut q,"native reverse reaches top",ui.get_scroll_pos()<1.5);
+                q.stream_start=Some(Instant::now());q.stream_samples.push((0.,ui.get_scroll_pos()));
+                #[cfg(windows)] let _=native::post_native_wheel(&ui,-120);
+                q.step+=1;
+            }
+            19 if t>=7350=>{#[cfg(windows)] let _=native::post_native_wheel(&ui,-120);q.step+=1;}
+            20 if t>=7400=>{#[cfg(windows)] let _=native::post_native_wheel(&ui,-120);q.step+=1;}
+            21 if t>=8100=>{
+                expect(&mut q,"native continuous 3x60 DIP settled",(ui.get_scroll_pos()-180.).abs()<1.5);
+                #[cfg(windows)] let _=native::post_native_wheel(&ui,120);
+                q.step+=1;
+            }
+            22 if t>=8150=>{#[cfg(windows)] let _=native::post_native_wheel(&ui,120);q.step+=1;}
+            23 if t>=8200=>{#[cfg(windows)] let _=native::post_native_wheel(&ui,120);q.step+=1;}
+            24 if t>=8900=>{
+                expect(&mut q,"native continuous reverse 3x60 DIP returns to top",ui.get_scroll_pos()<1.5);
+                #[cfg(windows)] let _=native::post_native_wheel(&ui,-120);
+                q.step+=1;
+            }
+            25 if t>=8960=>{
+                expect(&mut q,"native in-flight reverse had already advanced",ui.get_scroll_pos()>0.5);
+                #[cfg(windows)] let _=native::post_native_wheel(&ui,120);
+                q.step+=1;
+            }
+            26 if t>=9700=>{
+                expect(&mut q,"native in-flight reversal preserves net input",ui.get_scroll_pos()<1.5);
+                click(&ui,left+14.0+0.5*(panel-72.0)/5.0,86.0+76.0+49.0);
+                ui.set_focus_probe_tag("".into());
+                let mut reached=false;
+                for _ in 0..30 {
+                    ui.window().dispatch_event(WindowEvent::KeyPressed{text:slint::platform::Key::Tab.into()});
+                    ui.window().dispatch_event(WindowEvent::KeyReleased{text:slint::platform::Key::Tab.into()});
+                    if ui.get_focus_probe_tag().as_str()=="size-55"{reached=true;break;}
+                }
+                expect(&mut q,"compact keyboard Tab reaches size control",reached);
+                q.step+=1;
+            }
+            27 if t>=10000=>{
+                expect(&mut q,"compact keyboard Tab reveals lower focus",ui.get_scroll_pos()>60.);
+                ui.window().dispatch_event(WindowEvent::KeyPressed{text:slint::platform::Key::Return.into()});
+                ui.window().dispatch_event(WindowEvent::KeyReleased{text:slint::platform::Key::Return.into()});
+                expect(&mut q,"compact keyboard Enter activates size option",ui.get_pet_size()==55);
+                snap(&mut q,&ui,&d,"09-compact-keyboard-focus");
+                click(&ui,w-45.,h-29.);
+                q.step+=1;
+            }
+            28 if t>=10300=>{
+                expect(&mut q,"compact footer Apply remains reachable",ui.get_status_line().as_str().contains("已应用"));
                 let csv=String::from("elapsed_ms,offset_dip\n")+&q.stream_samples.iter().map(|(ms,p)|format!("{ms:.3},{p:.3}\n")).collect::<String>();
                 let _=fs::write(d.join("continuous-reverse-offset.csv"),csv);
                 let mut report=String::from("Stage 1 native Winit scene QA. Renderer readbacks only.\n");
@@ -285,7 +377,7 @@ fn qa_run(ui:&SettingsWindow,dir:PathBuf,process_start:Instant)->Result<(),Box<d
     });
     ui.show()?;slint::run_event_loop()?;drop(timer);ui.hide()?;
     let q=state.borrow();
-    if q.step<26 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
+    if q.step<29 || q.checks.iter().any(|(_,ok)| !*ok){return Err("QA failure, inspect probe.txt".into());}
     Ok(())
 }
 fn main()->Result<(),Box<dyn std::error::Error>>{

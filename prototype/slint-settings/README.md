@@ -49,11 +49,15 @@ Working Set、CPU 时间及关闭退出。记录 GetDpiForWindow；另以 `SLINT
 应独立验证，不冒称物理实测或实际桌宠性能。
 
 正常启动以只读 Windows 工作区与 DPI/非客户区窗口框度量限制初始尺寸并居中；
-不缩小字体，紧凑视口保留真实滚动。过小工作区若低于 820×540 DIP minimum，
+不缩小字体，紧凑视口保留真实滚动。过小工作区若低于 820×500 DIP minimum，
 明确不能保证一次显示全窗口。物理多屏、真实 175% 仍须实体设备另验。
 
 QA 专用脚本只允许在 disposable GitHub-hosted Windows CI VM 临时切换会话
 动画偏好、逐次读取验证并 `finally` 恢复原值（fWinIni=0 不改持久设置）。
 普通 EXE 仅只读系统动画偏好。两个动画模式 × 两个受控渲染比例均检查
-单格、连续 3×48 DIP、反向与连续中的反向、紧凑尺寸以及明确的逻辑场景偏移。
+单格、连续 3×60 DIP、反向与连续中的反向、紧凑尺寸以及明确的逻辑场景偏移。
 实际 Win32 HWND 由 PID/可见非零客户区确认，记录 client/outer/workarea/DPI。
+
+紧凑高度 500 DIP 下仅收缩预览区域，不缩字体；右侧 ScrollView 保持可滚动，Tab 焦点自动进入视口，底栏仍固定可达。
+
+Slint 1.19.1 公开 WindowEvent::PointerScrolled 转换为 Cancelled phase，直接移动内容，**不能据此判定 Winit 平滑轮滚动**。QA仅用其确定性场景定位；实际滚动验收通过同进程原生 HWND 的 Win32 WM_MOUSEMOVE/WM_MOUSEWHEEL 排队进入 Winit 正常事件链，每格 120 wheel delta 产生 60 logical DIP。该方法不移动物理鼠标、不向其他进程发送输入，绝不冒称物理鼠标/DWM呈现。

@@ -76,7 +76,7 @@ function Geometry-Record($h,[double]$scaleOverride=0){
   $g=[NativeProbe]::Geometry($h)
   $scale=if($scaleOverride -gt 0){$scaleOverride}else{$g[10]/96.0}
   $outerW=$g[4]-$g[2];$outerH=$g[5]-$g[3];$workW=$g[8]-$g[6];$workH=$g[9]-$g[7]
-  $fitsMin=820*$scale+($outerW-$g[0]) -le $workW -and 540*$scale+($outerH-$g[1]) -le $workH
+  $fitsMin=820*$scale+($outerW-$g[0]) -le $workW -and 500*$scale+($outerH-$g[1]) -le $workH
   $inside=$g[2] -ge $g[6]-1 -and $g[3] -ge $g[7]-1 -and $g[4] -le $g[8]+1 -and $g[5] -le $g[9]+1
   return [pscustomobject]@{client_rect_pixels=@($g[0],$g[1]);outer_rect=@($g[2],$g[3],$g[4],$g[5]);monitor_work_area=@($g[6],$g[7],$g[8],$g[9]);host_GetDpiForWindow=$g[10];effective_scale=$scale;minimum_layout_can_fit=$fitsMin;outer_inside_work_area=$inside}
 }

@@ -13,7 +13,9 @@ component Action inherits FocusScope {
     in property <bool> emphasized;
     in property <bool> allowed: true;
     callback invoked();
+    callback focus-observed();
     accessible-role: button; accessible-label: root.label;
+    focus-gained(reason) => { if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); } root.focus-observed(); }
     enabled: root.allowed;
     key-pressed(event) => {
         if (root.allowed && (event.text == Key.Return || event.text == " ")) { root.invoked(); return accept; }
@@ -40,6 +42,7 @@ component Tile inherits FocusScope {
     in property <bool> selected;
     callback invoked();
     accessible-role: button; accessible-label: root.title;
+    focus-gained(reason) => { if reason == FocusReason.tab-navigation { root.ensure-visible(ScrollBehavior.instant); } }
     key-pressed(event) => {
         if (event.text == Key.Return || event.text == " ") { root.invoked(); return accept; }
         return reject;
@@ -81,7 +84,7 @@ component Card inherits Rectangle {
 }
 export component SettingsWindow inherits Window {
     title: "ChasePaw 设置 · 阶段一 / Slint";
-    min-width: 820px; min-height: 540px;
+    min-width: 820px; min-height: 500px;
     preferred-width: 1120px; preferred-height: 720px;
     default-font-family: "Microsoft YaHei UI"; default-font-size: Tokens.font-body;
     background: Tokens.base;
@@ -91,6 +94,7 @@ export component SettingsWindow inherits Window {
     in-out property <bool> dark-mode <=> Tokens.dark; // UI-only preview; production follows Windows, no persisted theme key
     in-out property <bool> reduce-motion <=> Tokens.reduce-motion; // system motion preference, read-only from Win32
     in-out property <bool> show-about: false;
+    in-out property <string> focus-probe-tag: ""; // local QA-observable focus state, not persisted
     in-out property <string> status-line: "外观预览 · 未连接桌宠";
     out property <float> scroll-pos: -viewport.content-y / 1px;
     out property <float> scroll-limit: max(0, (viewport.content-height - viewport.visible-height)/1px);
@@ -189,7 +193,7 @@ export component SettingsWindow inherits Window {
                 Label { x: 16px; y: 76px; width: 94px; height: 36px; text: "宠物尺寸"; }
                 for sz[i] in [55,78,116] : Action {
                     x: 120px+i*(parent.width - 136px)/3; y: 76px; width: (parent.width - 136px)/3 - 6px; height: 36px;
-                    label: "\{sz}"; selected: root.pet-size == sz; invoked => { root.pet-size = sz; }
+                    label: "\{sz}"; selected: root.pet-size == sz; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.pet-size = sz; }
                 }
                 Label { x: 16px; y: 128px; width: 94px; height: 34px; text: "透明度"; }
                 Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; }
