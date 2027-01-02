@@ -1,0 +1,101 @@
+name: Publish verified ChasePaw v1.4.1 draft and check live updater paths
+on:
+  push:
+    branches: ['qa/v141-release-publish']
+permissions:
+  contents: write
+env:
+  FINAL: '02dc66c2b72398f6600a0e65aeb5354a63a72b3c'
+  RID: '507746480'
+  TAG: 'v1.4.1'
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - name: Publish only the exact already verified draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$GITHUB_REPOSITORY_ID" = 1516715242
+          test "$GITHUB_REPOSITORY" = snowmanwa/ChasePaw
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$FINAL"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$FINAL"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)" = v1.4.0
+          gh api "repos/$GITHUB_REPOSITORY/releases/$RID" > before.json
+          python - <<'PY'
+          import json
+          expected=[{"name":"CatCursor-Rust-v1.4.1-Windows-arm64.exe","size":5932032,"digest":"sha256:80bc7a0c4c2b130c883bf9eda8325485674c79521b6e151b345f077e7df4fe7e"},{"name":"CatCursor-Rust-v1.4.1-Windows-x64.exe","size":6640640,"digest":"sha256:fa625ed12fc348d4f3269bd74fd7fba4e5d7e62089d6fda60382c71e535cc393"},{"name":"ChasePaw-v1.4.1-Windows-arm64-Setup.exe","size":5657065,"digest":"sha256:f0ea2ee6eebe9c94618782671d2581ed1d3be8d28f94fdef601ac2793be7d755"},{"name":"ChasePaw-v1.4.1-Windows-arm64.exe","size":5932032,"digest":"sha256:80bc7a0c4c2b130c883bf9eda8325485674c79521b6e151b345f077e7df4fe7e"},{"name":"ChasePaw-v1.4.1-Windows-arm64.zip","size":4034661,"digest":"sha256:986033d617eefc401c73e00dece6f27dedcbf79d7bd7ab39c6a90aa5ef300b3d"},{"name":"ChasePaw-v1.4.1-Windows-x64-Setup.exe","size":5792228,"digest":"sha256:be149c4e3841e6a563cf5a12d302130780c18e75249f3f3bcc3591a675a0ad3e"},{"name":"ChasePaw-v1.4.1-Windows-x64.exe","size":6640640,"digest":"sha256:fa625ed12fc348d4f3269bd74fd7fba4e5d7e62089d6fda60382c71e535cc393"},{"name":"ChasePaw-v1.4.1-Windows-x64.zip","size":4181893,"digest":"sha256:ef83d4c514a12be0653343d41690b1ac58f1bd130cc8009ff5789a849c318d11"},{"name":"SHA256SUMS.txt","size":1094,"digest":"sha256:d69dd316c8315764c8b96bbd14758ae34b18e5925da8542e6eac586270c2b190"},{"name":"THIRD-PARTY-LICENSES-arm64.txt","size":266090,"digest":"sha256:c2c596c33ee68596d38bdd4c8cc3a5b8f4916b4cb72ebe07b4d89bdbb4068863"},{"name":"THIRD-PARTY-LICENSES-x64.txt","size":266088,"digest":"sha256:93487ceccf314a5d3b6ff1ff5f14c5766992ff65e17c51318e559dfe30160839"},{"name":"build-manifest.json","size":10219,"digest":"sha256:6701d5d45680b11a863663fe663d3db31cadc372b84a27ba2512d5eaa4cf4268"}]
+          r=json.load(open('before.json'))
+          assert r['id']==507746480 and r['tag_name']=='v1.4.1' and r['draft'] is True and r['prerelease'] is False
+          actual=sorted([{'name':a['name'],'size':a['size'],'digest':a['digest']} for a in r['assets'] if a['state']=='uploaded'],key=lambda a:a['name'])
+          assert len(r['assets'])==12 and actual==sorted(expected,key=lambda a:a['name'])
+          print('PREPUBLICATION_12_ASSETS_VERIFIED',r['id'])
+          PY
+          gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$RID" -F draft=false -F prerelease=false -f make_latest=true > published.json
+          python - <<'PY'
+          import json
+          r=json.load(open('published.json'));b=json.load(open('before.json'))
+          assert r['id']==b['id']==507746480 and r['tag_name']=='v1.4.1' and r['draft'] is False and r['prerelease'] is False
+          assert {k['name']:(k['size'],k['digest'],k['state']) for k in r['assets']}=={k['name']:(k['size'],k['digest'],k['state']) for k in b['assets']}
+          print('PUBLISHED_EXISTING_RELEASE',r['id'],r['html_url'],r['published_at'],'assets unchanged')
+          PY
+          test "$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .id)" = "$RID"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$FINAL"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$FINAL"
+      - name: Independent anonymous latest routes and all real public asset bytes
+        run: |
+          set -euo pipefail
+          python - <<'PY'
+          import urllib.request,subprocess,json,os,time,pathlib,hashlib,concurrent.futures
+          r=json.load(open('published.json'));m={a['name']:a for a in r['assets']}
+          def latest(repo):
+              u=f'https://github.com/snowmanwa/{repo}/releases/latest'
+              for i in range(6):
+                  try:
+                      f=urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'ChasePaw-Public-Release-Verification'}),timeout=30)
+                      dest=f.geturl();code=f.status;f.close()
+                      if code==200 and dest=='https://github.com/snowmanwa/ChasePaw/releases/tag/v1.4.1':return {'input':u,'url':dest,'status':code}
+                  except Exception as e: print('latest anonymous retry',repo,type(e).__name__)
+                  time.sleep(3)
+              raise RuntimeError('latest not verified: '+repo)
+          latest_routes=[latest(repo) for repo in ['ChasePaw','CatCursor-Windows-rust']]
+          print('ANONYMOUS_LATEST_ROUTES',json.dumps(latest_routes))
+          for repo in ['ChasePaw','CatCursor-Windows-rust']:
+              u=f'https://api.github.com/repos/snowmanwa/{repo}/releases/latest'
+              try:
+                  with urllib.request.urlopen(urllib.request.Request(u,headers={'User-Agent':'ChasePaw-Public-Release-Verification','Accept':'application/vnd.github+json'}),timeout=20) as f:
+                      j=json.load(f)
+                  assert j['id']==507746480 and j['tag_name']=='v1.4.1' and not j['draft'] and not j['prerelease']
+                  assert {a['name']:(a['size'],a['digest'],a['state']) for a in j['assets']}=={a['name']:(a['size'],a['digest'],a['state']) for a in r['assets']}
+                  print('ANONYMOUS_API_LATEST',repo,'v1.4.1',len(j['assets']))
+              except urllib.error.HTTPError as e:
+                  if e.code not in (403,429):raise
+                  print('ANONYMOUS_API_RATE_LIMIT',repo,e.code)
+          out=pathlib.Path('downloads');out.mkdir()
+          tasks=[('ChasePaw',name) for name in m]+[('CatCursor-Windows-rust',name) for name in m if name.startswith('CatCursor-Rust-') and name.endswith('.exe')]+[('CatCursor-Windows-rust',name) for name in ['SHA256SUMS.txt','build-manifest.json']]
+          def get(item):
+              repo,name=item;path=out/repo/name;path.parent.mkdir(exist_ok=True)
+              u=f'https://github.com/snowmanwa/{repo}/releases/download/v1.4.1/{name}'
+              subprocess.run(['curl','-fLsS','--retry','3','--max-time','90',u,'-o',str(path)],check=True)
+              digest=hashlib.sha256(path.read_bytes()).hexdigest();size=path.stat().st_size
+              assert size==m[name]['size'] and 'sha256:'+digest==m[name]['digest'],(repo,name,size,digest)
+              return {'repo':repo,'name':name,'bytes':size,'sha256':digest}
+          with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool: records=list(pool.map(get,tasks))
+          for row in records:print('PUBLIC_DOWNLOAD_VERIFIED',row['repo'],row['name'],row['bytes'],row['sha256'])
+          root=out/'ChasePaw';q=json.loads((root/'build-manifest.json').read_text());assert q['source_commit']==q['release_commit']==os.environ['FINAL'] and q['executable_build_commit']=='02dc66c2b72398f6600a0e65aeb5354a63a72b3c'
+          for arch in ['x64','arm64']:
+              a=root/f'CatCursor-Rust-v1.4.1-Windows-{arch}.exe';b=root/f'ChasePaw-v1.4.1-Windows-{arch}.exe';assert a.read_bytes()==b.read_bytes()
+          subprocess.run(['sha256sum','-c','SHA256SUMS.txt'],cwd=root,check=True)
+          pathlib.Path('publication-proof.json').write_text(json.dumps({'release_id':r['id'],'release_url':r['html_url'],'source':q['release_commit'],'latest':latest_routes,'downloads':records},indent=2)+'\n')
+          print('ALL_12_PUBLIC_ASSETS_AND_4_OLD_URLS_VERIFIED')
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: v141-publication-proof
+          path: |
+            before.json
+            published.json
+            publication-proof.json
