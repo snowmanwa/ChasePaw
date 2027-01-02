@@ -325,6 +325,9 @@ export component SettingsWindow inherits Window {
     in-out property <bool> tight-board: false;
     in-out property <[image]> cursor-grid-images;
     in-out property <image> cursor-preview-image;
+    in-out property <image> stage-cursor-image; // single native normal arrow outside Pointer page
+    in-out property <int> stage-cursor-raster-px: 0;
+    in-out property <float> stage-cursor-dip: 46.;
     in-out property <int> cursor-raster-px: 0;
     in-out property <int> cursor-frame: 0;
     in-out property <int> cursor-render-count: 0; // selected frame presentation changes
@@ -498,8 +501,8 @@ export component SettingsWindow inherits Window {
                 animate opacity { duration: Tokens.hover-duration; }
             }
             Image {
-                source: root.page == 1 ? root.cursor-preview-image : @image-url("../assets/cursor-00.png");
-                width: root.page==1 ? root.cursor-size*1px : 46px; height: self.width;
+                source: root.page == 1 ? root.cursor-preview-image : root.stage-cursor-image;
+                width: root.page==1 ? root.cursor-size*1px : root.stage-cursor-dip*1px; height: self.width;
                 x: parent.width - self.width - 12px; y: 44px; image-fit: contain; image-rendering: smooth;
             }
             Caption { x: 10px; y: parent.height - 26px; width: parent.width - 20px; height: 18px; text: root.native-preview-ready ? root.tr("原生高清预览 · \{root.native-preview-px}px","Native high-res · \{root.native-preview-px}px") : root.native-preview-status; horizontal-alignment: center; }
@@ -541,7 +544,7 @@ export component SettingsWindow inherits Window {
                     label: sz==55 ? root.tr("小","Small") : sz==78 ? root.tr("中","Medium") : root.tr("大","Large"); selected: root.pet-size == sz; allowed: root.editable-now; focus-observed => { root.focus-probe-tag = "size-\{sz}"; } invoked => { root.change-live(2,sz); }
                 }
                 Label { x: 16px; y: 128px; width: 94px; height: 34px; text: root.tr("透明度","Opacity"); }
-                Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; enabled: root.editable-now; released(v) => { if !root.demo-mode { root.request-live(3,Math.round(v)); } } }
+                Slider { x: 120px; y: 128px; width: parent.width - 194px; height: 34px; minimum: 10; maximum: 100; value <=> root.pet-opacity; enabled: root.editable-now && !InteractionGate.active; released(v) => { if !root.demo-mode { root.request-live(3,Math.round(v)); } } }
                 Label { x: parent.width - 64px; y: 128px; width: 58px; height: 34px; text: "\{Math.round(root.pet-opacity)}%"; }
                 Label { x: 16px; y: 182px; width: 94px; height: 36px; text: root.tr("界面主题","Appearance"); }
                 Action { x: 120px; y: 182px; width: (parent.width - 142px)/2; height: 36px; label: root.tr("浅色预览","Light preview"); selected: !root.dark-mode; invoked => { root.dark-mode = false; } }
@@ -713,7 +716,7 @@ export component SettingsWindow inherits Window {
             border-radius: Tokens.radius-card; border-width: 1px; border-color: Tokens.border;
             Text { x: 22px; y: 16px; width: parent.width - 44px; height: 30px; text: root.show-offline-confirm ? root.tr("开启离线配置编辑","Enable offline editing") : root.show-cache-confirm ? root.tr("清理全部帧缓存","Clear all frame caches") : root.demo-mode ? root.tr("启用整套主题指针 · 模拟","Enable cursor theme · demo") : root.tr("启用整套主题指针","Enable cursor theme"); font-size: 18px; font-weight: 600; color: Tokens.strong-text; }
             Caption { x: 22px; y: 56px; width: parent.width - 44px; height: 104px;
-                text: root.show-offline-confirm ? root.tr("开启后修改动物、尺寸、透明度和指针模式会即时保存到原有真实配置；其他草稿在点击应用后保存。仅在原核心未运行时允许写入，且下次启动才生效。不操作系统指针、启动项或缓存。","Live selections save to real preferences; Apply saves other draft fields. Editing requires the core to be closed and takes effect on the next launch. No cursor, startup or cache changes.") : root.show-cache-confirm ? root.tr("清理所有已识别本地帧缓存。正式操作会先保存实时模式、停止写入并等待退出，再删除文件。清完保持实时；其他设置、未知目录和指针不变。","Clear all recognized caches. The core saves live mode, waits for writers to stop, then deletes; other settings and unknown files are retained.") + (root.demo-mode ? root.tr("\n当前仅演示确认，不删除文件。","\nDemo only: no files deleted.") : "") : root.tr("系统指针模式下替换全部17种光标，并保存原指针方案。可随时一键恢复。","Replace all 17 system cursor roles only in System mode, preserve the previous scheme, and allow recovery.")+(root.pointer-mode != 1 ? root.tr("\n当前模式不变，主题保持暂挂。","\nKeep current mode; theme will be suspended.") : "")+(root.demo-mode ? root.tr("\n本原型仅模拟确认结果，不访问系统指针或配置。","\nDemo only: no system changes.") : "");
+                text: root.show-offline-confirm ? root.tr("开启后修改动物、尺寸、透明度和指针模式会即时保存到原有真实配置；其他草稿在点击应用后保存。请先关闭所有 Windows 会话中的原核心；仅在核心关闭时允许写入，下次启动才生效。不会即时调整系统指针、启动项或磁盘缓存。","Live selections save to real preferences; Apply saves other draft fields. Close the core in all Windows sessions before editing; changes take effect on next launch. No immediate changes to system cursors, startup or disk caches.") : root.show-cache-confirm ? root.tr("清理所有已识别本地帧缓存。正式操作会先保存实时模式、停止写入并等待退出，再删除文件。清完保持实时；其他设置、未知目录和指针不变。","Clear all recognized caches. The core saves live mode, waits for writers to stop, then deletes; other settings and unknown files are retained.") + (root.demo-mode ? root.tr("\n当前仅演示确认，不删除文件。","\nDemo only: no files deleted.") : "") : root.tr("系统指针模式下替换全部17种光标，并保存原指针方案。可随时一键恢复。","Replace all 17 system cursor roles only in System mode, preserve the previous scheme, and allow recovery.")+(root.pointer-mode != 1 ? root.tr("\n当前模式不变，主题保持暂挂。","\nKeep current mode; theme will be suspended.") : "")+(root.demo-mode ? root.tr("\n本原型仅模拟确认结果，不访问系统指针或配置。","\nDemo only: no system changes.") : "");
             }
             theme-cancel := Action { x: parent.width - 220px; y: parent.height - 55px; width: 92px; height: 38px;
                 label: root.tr("取消","Cancel"); modal-action: true; allowed: InteractionGate.active;

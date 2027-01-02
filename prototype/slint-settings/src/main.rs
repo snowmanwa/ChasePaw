@@ -11,6 +11,7 @@ mod ui_bridge;
 #[cfg(windows)] mod native_preview_worker;
 #[cfg(windows)] mod native_preview;
 #[cfg(windows)] mod native_preview_qa;
+#[cfg(windows)] mod native_preview_lifecycle_qa;
 
 
 #[path="../../../src/cursor_theme_art.rs"]
@@ -33,12 +34,15 @@ fn raster_size(dip:i32,scale:f32)->i32{((dip as f32*scale).round()as i32).clamp(
 #[derive(Default)]
 struct CursorArtState {
     grid_px:i32,
+    stage_px:i32,
     preview:Option<(usize,i32,usize)>,
     epoch:Option<Instant>,
     frames:[Option<slint::Image>;8], // only current role/physical size, lazily filled
 }
 impl CursorArtState{
     fn refresh(&mut self,ui:&SettingsWindow){
+        let s=ui.window().scale_factor();
+        if !s.is_finite()||s<=0.{return;}
         if ui.get_page()!=1{
             if self.grid_px!=0 || self.preview.is_some(){
                 self.grid_px=0;self.preview=None;self.epoch=None;self.frames=Default::default();
@@ -47,9 +51,18 @@ impl CursorArtState{
                 ui.set_cursor_preview_image(slint::Image::default());
                 ui.set_cursor_frame(0);ui.set_cursor_raster_px(0);
             }
+            // Left-stage normal arrow is the same original vector, not the
+            // old small screenshot enlarged at 175/200% renderer scale.
+            let n=raster_size(46,s);
+            if self.stage_px!=n{
+                ui.set_stage_cursor_image(art_image(0,n,0));
+                ui.set_stage_cursor_raster_px(n);
+                self.stage_px=n;
+            }
+            ui.set_stage_cursor_dip(n as f32/s);
             return;
         }
-        let s=ui.window().scale_factor();
+        if self.stage_px!=0{self.stage_px=0;ui.set_stage_cursor_raster_px(0);ui.set_stage_cursor_image(slint::Image::default());}
         let grid_px=raster_size(48,s);
         if grid_px!=self.grid_px{
             let imgs=(0..cursor_theme_art::ROLE_COUNT).map(|r|art_image(r,grid_px,0)).collect::<Vec<_>>();
@@ -85,6 +98,7 @@ impl CursorArtState{
 }
 fn install_cursor_art(ui:&SettingsWindow){
     let state=Rc::new(RefCell::new(CursorArtState::default()));
+    state.borrow_mut().refresh(ui);
     let weak=ui.as_weak();
     ui.on_refresh_cursor_art(move||{
         if let Some(ui)=weak.upgrade(){ state.borrow_mut().refresh(&ui); }
@@ -156,7 +170,7 @@ mod native {
         fn GetSystemMetricsForDpi(index:i32,dpi:u32)->i32;
         fn EnumWindows(callback:Option<unsafe extern "system" fn(isize,isize)->i32>,param:isize)->i32;
         fn GetWindowThreadProcessId(hwnd:isize,pid:*mut u32)->u32;
-        fn IsWindowVisible(hwnd:isize)->i32;
+        fn IsWindowVisible(hwnd:*mut c_void)->i32;
         fn GetClientRect(hwnd:isize,rect:*mut Rect)->i32;
         fn ClientToScreen(hwnd:isize,point:*mut Point)->i32;
         fn PostMessageW(hwnd:isize,message:u32,wparam:usize,lparam:isize)->i32;
@@ -165,7 +179,7 @@ mod native {
         let search=unsafe{&mut *(param as *mut OwnWindow)};
         let mut owner=0u32;let mut r=Rect::default();
         if unsafe{GetWindowThreadProcessId(hwnd,&mut owner)}!=0 && owner==search.pid &&
-            unsafe{IsWindowVisible(hwnd)}!=0 && unsafe{GetClientRect(hwnd,&mut r)}!=0
+            unsafe{IsWindowVisible(hwnd as *mut c_void)}!=0 && unsafe{GetClientRect(hwnd,&mut r)}!=0
         {
             let area=(r.right-r.left) as i64*(r.bottom-r.top) as i64;
             if area>search.area{search.area=area;search.hwnd=hwnd;}
@@ -512,6 +526,11 @@ fn main()->Result<(),Box<dyn std::error::Error>>{
     if first.as_deref()==Some(std::ffi::OsStr::new("--qa-native-preview")){
         let path=args.next().map(PathBuf::from).ok_or("expected native preview QA directory")?;
         return native_preview_qa::run(path);
+    }
+    #[cfg(windows)]
+    if first.as_deref()==Some(std::ffi::OsStr::new("--qa-hq-lifecycle")){
+        let path=args.next().map(PathBuf::from).ok_or("expected HQ lifecycle QA directory")?;
+        return native_preview_lifecycle_qa::run(path);
     }
     let ui=SettingsWindow::new()?;
     install_cursor_art(&ui);

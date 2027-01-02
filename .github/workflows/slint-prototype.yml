@@ -37,8 +37,7 @@ jobs:
       - name: Build isolated AOT native executable
         run: |
           if(!(Test-Path Cargo.lock)){throw "Stage 3 base lockfile missing"}
-          # Dependency graph expanded for the native renderer. Resolve the existing lock once, then freeze all builds.
-          cargo metadata --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -Encoding utf8 cargo-metadata-resolve.json
+          # Exact Cargo.lock from the first successfully built target; all commands remain locked.
           cargo tree --locked --target x86_64-pc-windows-msvc -e normal,features | Set-Content -Encoding utf8 runtime-graph.txt
           if(Select-String -Path runtime-graph.txt -Pattern 'i-slint-backend-qt v|i-slint-renderer-skia v|i-slint-renderer-femtovg v|slint-interpreter v|webview2|wgpu v'){throw 'Unexpected renderer/runtime graph'}
           cargo metadata --locked --filter-platform x86_64-pc-windows-msvc --format-version 1 | Set-Content -Encoding utf8 cargo-metadata.json
@@ -49,7 +48,7 @@ jobs:
           Copy-Item runtime-graph.txt,active-dependency-licenses.txt,Cargo.lock,cargo-metadata.json output/
           cargo build --release --locked --target x86_64-pc-windows-msvc
           if($LASTEXITCODE){throw "AOT native build failed"}
-          cargo test --locked --target x86_64-pc-windows-msvc config_bridge::tests -- --nocapture | Tee-Object output/config-bridge-tests.txt
+          cargo test --release --locked --target x86_64-pc-windows-msvc config_bridge::tests -- --nocapture | Tee-Object output/config-bridge-tests.txt
           if($LASTEXITCODE){throw "Offline adapter tests failed"}
       - uses: actions/cache/save@v4
         if: always() && steps.rust-prototype-cache.outputs.cache-hit != 'true'
@@ -74,25 +73,38 @@ jobs:
           Get-ChildItem output/Slint-LICENSES | Select-Object Name,Length | Format-Table
           if(!(Get-ChildItem output/Slint-LICENSES -File)){throw 'Missing Slint license notices'}
           Get-FileHash output/ChasePaw-Slint-Stage3-Settings-x64.exe -Algorithm SHA256
-          $actual=(cargo tree --locked --target x86_64-pc-windows-msvc -e normal --prefix none --format "{p}" | Sort-Object -Unique)
-          $metadata=Get-Content cargo-metadata.json -Raw | ConvertFrom-Json
-          New-Item -ItemType Directory -Force output/runtime-license-notices | Out-Null
-          foreach($pkg in $metadata.packages){
-            if($actual -notcontains "$($pkg.name) v$($pkg.version)"){continue}
-            $src=Split-Path $pkg.manifest_path
-            $ld=Join-Path output/runtime-license-notices "$($pkg.name)-$($pkg.version)"
-            New-Item -ItemType Directory -Force $ld|Out-Null
-            $pkg.license|Set-Content (Join-Path $ld 'declared-license.txt')
-            Get-ChildItem $src -File |Where-Object {$_.Name -match '^(LICENSE|LICENCE|COPYING|NOTICE)'} | Copy-Item -Destination $ld -Force
-            if($pkg.license_file){$licenseFile=Join-Path $src $pkg.license_file;if(Test-Path $licenseFile){Copy-Item $licenseFile $ld -Force}}
-          }
+          # Standalone user-facing archive includes no QA scripts, logs, paths or probe dumps.
+          New-Item -ItemType Directory -Force output/package|Out-Null
+          Copy-Item output/ChasePaw-Slint-Stage3-Settings-x64.exe,README.md,NOTICE output/package/
+          ./qa/collect-licenses.ps1 -MetadataFile cargo-metadata.json -RepositoryRoot ../.. -OutputDirectory output/package/LICENSES -Target x86_64-pc-windows-msvc
+          "$((Get-FileHash output/package/ChasePaw-Slint-Stage3-Settings-x64.exe -Algorithm SHA256).Hash.ToLowerInvariant())  ChasePaw-Slint-Stage3-Settings-x64.exe" | Set-Content output/package/SHA256.txt
+          Compress-Archive -Path output/package/* -DestinationPath output/ChasePaw-Slint-Stage3-Portable-x64.zip -CompressionLevel Optimal
       - name: Native process and scene probes
-        run: ./qa/run.ps1 -Exe output/ChasePaw-Slint-Stage3-Settings-x64.exe -Out output/evidence
+        if: always()
+        run: |
+          if(!(Test-Path output/ChasePaw-Slint-Stage3-Settings-x64.exe)){throw 'No native prototype EXE'}
+          ./qa/run.ps1 -Exe output/ChasePaw-Slint-Stage3-Settings-x64.exe -Out output/evidence
       - name: Actual native premultiplied pixel composition
         if: always()
         run: |
           if(!(Test-Path output/ChasePaw-Slint-Stage3-Settings-x64.exe)){throw 'No native prototype EXE'}
           ./qa/native-preview-qa.ps1 -Exe output/ChasePaw-Slint-Stage3-Settings-x64.exe -Out output/evidence/native-composition
+      - name: Actual HQ cancellation, minimization and close lifecycle
+        if: always()
+        run: |
+          if(!(Test-Path output/ChasePaw-Slint-Stage3-Settings-x64.exe)){throw 'No native prototype EXE'}
+          $exe=(Resolve-Path output/ChasePaw-Slint-Stage3-Settings-x64.exe).Path
+          $failed=$false
+          foreach($scale in @('1.0','1.75')){
+            $env:SLINT_SCALE_FACTOR=$scale
+            $out=(New-Item -ItemType Directory -Force "output/evidence/hq-lifecycle/scale-$scale").FullName
+            $p=Start-Process -FilePath $exe -ArgumentList @('--qa-hq-lifecycle',"`"$out`"") -PassThru
+            if(!$p.WaitForExit(50000)){Stop-Process -Id $p.Id -Force;$failed=$true}
+            elseif($p.ExitCode -ne 0 -or !(Test-Path (Join-Path $out 'native-hq-lifecycle-ok.txt'))){$failed=$true}
+            if(Test-Path (Join-Path $out 'native-hq-lifecycle.txt')){Get-Content (Join-Path $out 'native-hq-lifecycle.txt')}
+          }
+          Remove-Item Env:SLINT_SCALE_FACTOR -ErrorAction SilentlyContinue
+          if($failed){throw 'HQ lifecycle probe failed'}
       - name: Convert renderer readback BMPs to PNG
         if: always()
         run: |

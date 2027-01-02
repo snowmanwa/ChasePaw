@@ -140,8 +140,9 @@ try {
     $motionRecords += [pscustomobject]@{mode=$motion;desired=$desired;set_and_readback_verified=$actualAfterSet}
     if(!$actualAfterSet){$failed=$true;Write-Warning "Disposable session animation setting unavailable: $motion";continue}
     $env:CHASEPAW_QA_EXPECT_MOTION=$motion
-    foreach($scale in @('1.0','1.75')){
-      $scaleName=if($scale -eq '1.0'){'render100'}else{'render175-SIMULATED'}
+    $scales=if($motion -eq 'reduced'){@('1.0','1.75','2.0')}else{@('1.0','1.75')}
+    foreach($scale in $scales){
+      $scaleName=if($scale -eq '1.0'){'render100'}elseif($scale -eq '1.75'){'render175-SIMULATED'}else{'render200-SIMULATED'}
       $scene=Join-Path $Out ("motion-$motion/"+$scaleName)
       New-Item -ItemType Directory -Force $scene|Out-Null
       $env:SLINT_SCALE_FACTOR=$scale

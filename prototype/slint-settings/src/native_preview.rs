@@ -45,28 +45,54 @@ pub struct Diagnostics{
  pub active:bool,pub blocked:bool,pub active_worker_pid:u32,pub last_cancelled_pid:u32,pub last_worker_pid:u32,pub last_wall_ms:u32,pub last_render_ms:u32,
  pub last_fit_ms:u32,pub last_error:String,
 }
+enum PreviewStatus{Generating,Released,Reopen,InvalidSize,Ready(u32),Error(String)}
+impl PreviewStatus{
+ fn text(&self,english:bool)->String{
+  match(self,english){
+   (Self::Generating,true)=>"Generating native high-res preview…".into(),
+   (Self::Generating,false)=>"正在生成原生高清预览…".into(),
+   (Self::Released,true)=>"High-res preview released".into(),
+   (Self::Released,false)=>"高清预览已释放".into(),
+   (Self::Reopen,true)=>"Reopen Settings to use high-res preview".into(),
+   (Self::Reopen,false)=>"高清预览需重新打开设置".into(),
+   (Self::InvalidSize,true)=>"Physical size unavailable · Thumbnail".into(),
+   (Self::InvalidSize,false)=>"当前物理尺寸不可用 · 显示缩略图".into(),
+   (Self::Ready(px),true)=>format!("Native high-res · {px} px"),
+   (Self::Ready(px),false)=>format!("原生高清 · {px} px"),
+   (Self::Error(detail),true)=>format!("High-res preview unavailable · {detail}"),
+   (Self::Error(detail),false)=>format!("高清预览不可用 · {detail}"),
+  }
+ }
+}
 struct State{
  desired:Option<Key>,generation:u64,wanted_at:Instant,attempted:bool,active:Option<Active>,
- diagnostics:Diagnostics,was_visible:bool,ready:bool,blocked:bool
+ diagnostics:Diagnostics,was_visible:bool,ready:bool,blocked:bool,status:PreviewStatus
 }
 impl Default for State{
  fn default()->Self{Self{desired:None,generation:0,wanted_at:Instant::now(),attempted:false,active:None,
- diagnostics:Diagnostics::default(),was_visible:false,ready:false,blocked:false}}
+ diagnostics:Diagnostics::default(),was_visible:false,ready:false,blocked:false,status:PreviewStatus::Generating}}
 }
 impl State{
  fn cancel(&mut self){
   if let Some(a)=self.active.as_ref(){if !a.cancel.swap(true,Ordering::AcqRel){self.diagnostics.cancelled+=1;}}
  }
- fn clear_image(&mut self,ui:&SettingsWindow,status:&str){
+ fn update_status(&self,ui:&SettingsWindow){
+  let text=self.status.text(ui.get_applied_english());
+  if ui.get_native_preview_status().as_str()!=text.as_str(){ui.set_native_preview_status(text.into())}
+ }
+ fn set_status(&mut self,ui:&SettingsWindow,status:PreviewStatus){
+  self.status=status;self.update_status(ui);
+ }
+ fn clear_image(&mut self,ui:&SettingsWindow,status:PreviewStatus){
   ui.set_native_preview_ready(false);ui.set_native_preview(Image::default());
   ui.set_native_preview_px(0);ui.set_native_preview_coat(-1);
-  ui.set_native_preview_status(status.into());self.ready=false;
+  self.set_status(ui,status);self.ready=false;
  }
  fn error(&mut self,ui:&SettingsWindow,err:String){
   self.diagnostics.errors+=1;
   if err.contains("could not be confirmed"){self.blocked=true;self.diagnostics.blocked=true}
   self.diagnostics.last_error=err.clone();
-  self.clear_image(ui,&format!("高清预览不可用 · {}",err.chars().take(80).collect::<String>()));
+  self.clear_image(ui,PreviewStatus::Error(err.chars().take(80).collect::<String>()));
  }
  fn key_and_geometry(ui:&SettingsWindow)->Option<Key>{
   let scale=ui.window().scale_factor();let side=ui.get_preview_side_dip();
@@ -84,7 +110,7 @@ impl State{
   if ui.get_native_preview_side_dip()!=side{ui.set_native_preview_side_dip(side)}
   if ui.get_native_preview_x_dip()!=x{ui.set_native_preview_x_dip(x)}
   if ui.get_native_preview_y_dip()!=y{ui.set_native_preview_y_dip(y)}
-  if ui.get_native_preview_scale()!=scale{ui.set_native_preview_scale(scale)}
+  if ui.get_native_preview_scale()!=scale{ui.set_native_preview_scale(scale);ui.invoke_refresh_cursor_art();}
   Some(Key{coat:coat as u32,px:px as u32})
  }
  fn collect(&mut self,ui:&SettingsWindow){
@@ -105,7 +131,7 @@ impl State{
       ui.set_native_preview(im);ui.set_native_preview_px(f.request.side as i32);
       ui.set_native_preview_coat(f.request.coat as i32);ui.set_native_preview_generation(f.request.generation as i32);
       ui.set_native_preview_render_count(self.diagnostics.committed.min(i32::MAX as u64)as i32);
-      ui.set_native_preview_status(format!("原生高清 · {} px",f.request.side).into());
+      self.set_status(ui,PreviewStatus::Ready(f.request.side));
       ui.set_native_preview_ready(true);
      },Err(e)=>self.error(ui,e)
     }
@@ -118,9 +144,10 @@ impl State{
  }
  /// Called only on Slint event thread. No render or blocking join here.
  fn refresh(&mut self,ui:&SettingsWindow)->bool{
+  self.update_status(ui);
   if !visible(ui){
    if self.was_visible||self.desired.is_some(){self.was_visible=false;self.desired=None;self.attempted=false;self.cancel();
-    self.clear_image(ui,"高清预览已释放");}
+    self.clear_image(ui,PreviewStatus::Released);}
    self.collect(ui);return self.active.is_some();
   }
   self.was_visible=true;
@@ -130,7 +157,7 @@ impl State{
    self.generation=self.generation.saturating_add(1);
    if self.generation>i32::MAX as u64{self.blocked=true;self.diagnostics.blocked=true}
    self.diagnostics.requests+=1;
-   self.clear_image(ui,if self.blocked{"高清预览需重新打开设置"}else if wanted.is_some(){"正在生成原生高清预览…"}else{"当前物理尺寸不可用 · 显示缩略图"});
+   self.clear_image(ui,if self.blocked{PreviewStatus::Reopen}else if wanted.is_some(){PreviewStatus::Generating}else{PreviewStatus::InvalidSize});
   }
   self.collect(ui);
   if self.blocked {return self.active.is_some()}
@@ -142,7 +169,7 @@ impl State{
     let pid=Arc::new(AtomicU32::new(0));let observer=pid.clone();
     match thread::Builder::new().name("chasepaw-hq-preview".into()).spawn(move||native_preview_worker::generate_observed(request,&token,&observer)){
      Ok(join)=>{self.diagnostics.launched+=1;self.diagnostics.active=true;self.active=Some(Active{request,cancel,pid,join});}
-     Err(e)=>self.error(ui,format!("无法启动预览任务: {e}")),
+     Err(e)=>self.error(ui,format!("Could not start preview task: {e}")),
     }
    }
   }
@@ -168,7 +195,7 @@ impl NativePreviewController{
  }
 }
 impl Drop for NativePreviewController{
- fn drop(&mut self){self.timer.stop();let mut state=self.state.borrow_mut();state.shutdown();if let Some(ui)=self.ui.upgrade(){state.clear_image(&ui,"高清预览已释放");}}
+ fn drop(&mut self){self.timer.stop();let mut state=self.state.borrow_mut();state.shutdown();if let Some(ui)=self.ui.upgrade(){state.clear_image(&ui,PreviewStatus::Released);}}
 }
 fn tick(weak:&slint::Weak<SettingsWindow>,state:&std::rc::Weak<RefCell<State>>,timer:&std::rc::Weak<Timer>){
  let(Some(ui),Some(state),Some(timer))=(weak.upgrade(),state.upgrade(),timer.upgrade())else{return};

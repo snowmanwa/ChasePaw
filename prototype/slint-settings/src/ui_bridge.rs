@@ -31,7 +31,8 @@ pub(crate) fn mark_applied(ui:&SettingsWindow,s:Settings){
     ui.set_applied_sounds(s.sounds);ui.set_applied_english(s.english);
     ui.set_applied_mask(ui.get_draft_mask());
 }
-pub(crate) fn draft_from_ui(ui:&SettingsWindow,mut s:Settings)->Settings{
+pub(crate) fn draft_from_ui(ui:&SettingsWindow,mut s:Settings)->Result<Settings,ConfigError>{
+    if !(0..=2).contains(&ui.get_rate_mode())||!(0..=2).contains(&ui.get_cache_mode()){return Err(ConfigError::Invalid("invalid rate or cache mode"));}
     s.shapes=ui.get_adaptive_shapes();
     s.sounds=ui.get_sounds();s.auto_quiet=ui.get_auto_quiet();s.enhanced_interaction=ui.get_enhanced();
     s.pause_hotkey=ui.get_pause_hotkey();s.hide_capture=ui.get_hide_capture();s.cat_wand=ui.get_cat_wand();
@@ -41,10 +42,10 @@ pub(crate) fn draft_from_ui(ui:&SettingsWindow,mut s:Settings)->Settings{
     s.tight_wake=ui.get_tight_wake();s.tight_rest=ui.get_tight_rest();s.tight_dizzy=ui.get_tight_dizzy();s.tight_board=ui.get_tight_board();
     s.rate=RateMode::from_index(ui.get_rate_mode());
     // Do not canonicalize an unchanged legacy both=true setting.
-    let cache=ui.get_cache_mode().clamp(0,2)as u8;
+    let cache=ui.get_cache_mode() as u8;
     if cache!=s.cache_mode(){s.set_cache_mode(cache);}
     s.updates=ui.get_updates();s.english=ui.get_english();
-    s
+    Ok(s)
 }
 fn loc(ui:&SettingsWindow,zh:&str,en:&str)->slint::SharedString{
     if ui.get_applied_english(){en.into()}else{zh.into()}
@@ -111,7 +112,8 @@ pub fn install_offline(ui:&SettingsWindow){
                 if !ui.get_config_editable(){sync_live(&ui,session.borrow().settings());return;}
                 ui.set_bridge_pending(true);
                 let mut s=session.borrow_mut();
-                match s.apply_live(kind as u8,value){
+                let result=if (1..=4).contains(&kind){s.apply_live(kind as u8,value)}else{Err(ConfigError::Invalid("invalid live field"))};
+                match result{
                     Ok(state)=>{sync_live(&ui,state);saved(&ui,state);}
                     Err(e)=>failed(&ui,&s,e),
                 }
@@ -125,8 +127,8 @@ pub fn install_offline(ui:&SettingsWindow){
             if let Some(ui)=weak.upgrade(){
                 if !ui.get_config_editable()||!ui.get_draft_dirty(){return;}
                 ui.set_bridge_pending(true);
-                let mut s=session.borrow_mut();let draft=draft_from_ui(&ui,s.settings());
-                match s.apply_preferences(draft){
+                let mut s=session.borrow_mut();let result=draft_from_ui(&ui,s.settings()).and_then(|draft|s.apply_preferences(draft));
+                match result{
                     Ok(state)=>{sync_live(&ui,state);sync_prefs(&ui,state,None);mark_applied(&ui,state);saved(&ui,state);}
                     Err(e)=>failed(&ui,&s,e),
                 }

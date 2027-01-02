@@ -20,6 +20,15 @@ fn ready(ui:&SettingsWindow)->bool{
      (ui.get_native_preview_scale()-s).abs()<0.01&&
      ui.get_native_preview().to_rgba8_premultiplied().is_some_and(|p|p.width()==ui.get_native_preview_px()as u32&&p.height()==p.width())
 }
+const SHOTS:[(usize,bool,f32,&str);20]=[
+    (0,true,0.,"appearance-dark"),(0,true,1.,"appearance-dark-bottom"),
+    (1,true,0.,"pointer-dark"),(1,true,1.,"pointer-dark-bottom"),
+    (2,true,0.,"interaction-dark"),(2,true,0.5,"interaction-dark-middle"),(2,true,1.,"interaction-dark-bottom"),
+    (3,true,0.,"performance-dark"),(3,true,0.5,"performance-dark-middle"),(3,true,1.,"performance-dark-bottom"),
+    (0,false,0.,"appearance-light"),(0,false,1.,"appearance-light-bottom"),
+    (1,false,0.,"pointer-light"),(1,false,1.,"pointer-light-bottom"),
+    (2,false,0.,"interaction-light"),(2,false,0.5,"interaction-light-middle"),(2,false,1.,"interaction-light-bottom"),
+    (3,false,0.,"performance-light"),(3,false,0.5,"performance-light-middle"),(3,false,1.,"performance-light-bottom")];
 impl Stage3 {
     fn go(&mut self,ms:u64){self.step+=1;self.next=Some(Instant::now()+Duration::from_millis(ms));self.wait=None;}
     fn wait_ready(&mut self,ui:&SettingsWindow,q:&mut Qa,label:&str)->bool{
@@ -67,22 +76,21 @@ impl Stage3 {
                 // All pages are captured in both themes, with lower sections
                 // separately captured rather than pretending entire scrollable
                 // content fits the native viewport.
-                const SHOTS:[(usize,bool,bool,&str);12]=[
-                    (0,true,false,"appearance-dark"),(0,true,true,"appearance-dark-bottom"),
-                    (1,true,false,"pointer-dark"),(2,true,false,"interaction-dark"),(3,true,false,"performance-dark"),(3,true,true,"performance-dark-bottom"),
-                    (0,false,false,"appearance-light"),(0,false,true,"appearance-light-bottom"),
-                    (1,false,false,"pointer-light"),(2,false,false,"interaction-light"),(3,false,false,"performance-light"),(3,false,true,"performance-light-bottom")];
                 if self.shot_index>=SHOTS.len(){return true}
-                let(page,is_dark,bottom,name)=SHOTS[self.shot_index];
+                let(page,is_dark,fraction,name)=SHOTS[self.shot_index];
                 if ui.get_dark_mode()!=is_dark{nav(ui,0);dark(ui,is_dark);}
-                nav(ui,page);scroll_to(ui,if bottom{ui.get_scroll_limit()}else{0.});
+                nav(ui,page);scroll_to(ui,ui.get_scroll_limit()*fraction);
                 // allow the next tick to capture after layout + image updates
                 self.step=12;self.next=Some(Instant::now()+Duration::from_millis(140));
                 q.notes.push(format!("capture next stage3-{name}")); 
             }
             12=>{
-                let names=["appearance-dark","appearance-dark-bottom","pointer-dark","interaction-dark","performance-dark","performance-dark-bottom","appearance-light","appearance-light-bottom","pointer-light","interaction-light","performance-light","performance-light-bottom"];
-                let name=names[self.shot_index];
+                let(page,theme,fraction,name)=SHOTS[self.shot_index];
+                expect(q,format!("capture {name} page, theme and exact viewport"),ui.get_page()==page as i32&&ui.get_dark_mode()==theme&&(ui.get_scroll_pos()-ui.get_scroll_limit()*fraction).abs()<2.);
+                if page!=1{
+                    let n=raster_size(46,ui.window().scale_factor());
+                    expect(q,format!("{name} normal-stage arrow is exact original vector at physical px"),ui.get_stage_cursor_raster_px()==n&&ui.get_stage_cursor_image().to_rgba8_premultiplied().is_some_and(|p|p.width()==n as u32&&p.height()==n as u32&&p.as_bytes()==art_pixels(0,n,0).as_bytes()));
+                } else { expect(q,"pointer page releases separate stage arrow",ui.get_stage_cursor_raster_px()==0); }
                 snap(q,ui,d,&format!("stage3-{name}"));self.shot_index+=1;self.step=11;self.wait=None;self.next=Some(Instant::now()+Duration::from_millis(80));
             }
             _=>return true,

@@ -8,11 +8,11 @@
 
 | 原真实功能 | 生产字段 / 持久化键 | 默认 | 原型 |
 |---|---|---|---|
-| 动物外观 | coat / 第1 positional token (COAT_KEYS 15个key) | black | 卡片即时选择本地预览 |
-| 宠物尺寸 | size / 第2 positional token | 78（中） | 小55、中78、大116 |
-| 透明度 | opacity=10..100 | 100 | 预览滑杆 |
+| 动物外观 | coat / 第1 positional token (COAT_KEYS 15个key) | black | 演示本地选；明确离线编辑后即时保存，下一次启动生效 |
+| 宠物尺寸 | size / 第2 positional token | 78（中） | 小55、中78、大116；明确离线编辑后即时保存 |
+| 透明度 | opacity=10..100 | 100 | 离线编辑时滑杆释放提交，下一次启动生效 |
 | 界面主题 | Windows系统明暗，无配置键 | 跟随系统 | 原型视觉切换，默认深色 |
-| 模式 | pointer=0/1/2 | 1 System | 激光光标、系统指针、系统+红点；即时本地 |
+| 模式 | pointer=0/1/2 | 1 System | 激光光标、系统指针、系统+红点；演示即时本地；明确离线编辑后即时保存 |
 | 自适应指针形状 | shapes / 第3 positional token | true | Laser专属，其他模式禁用且保值；草稿 |
 | 主题开关 | cursor_theme / chasepaw_cursor_theme=0/1 | false | 明确确认整套17；成功状态模拟。独立于模式。非System或暂停演示时显示暂挂。关闭保留模式。一键恢复关闭主题并切回System。系统实际恢复、故障、权限、备份事务未执行或伪造。 |
 | 角色 / 预览尺寸 | PointerPreview.role / .size，无配置键 | 0 / 32 DIP | 17可选角色，32/48/64 DIP，只改预览 |
@@ -34,7 +34,12 @@
 | 眩晕转圈时继续跟随 | tight_dizzy / tightdizzy | false | 同上 |
 | 三花德文加快下板 | tight_board / tightboard | false | 同上 |
 | 语言 | english / language=en 或 zh-Hans | zh-Hans | 中文原型；草稿 Apply 提交语言，界面切换中英文 |
-| 性能/缓存/更新/启动项 | rate、baked、cache_on_demand、updates、独立启动项 | 原值不变 | 三帧率、三缓存模式、更新提醒为草稿；实际自启、缓存、核心指标未连接 |
+| 帧率上限 | rate=auto / 60 / 30 | auto | 草稿 Apply |
+| 帧缓存模式 | baked=0/1 + chasepaw_cache_on_demand=0/1 | 实时（0,0） | 实时(0,0) / 完整烘焙(1,0) / 即时按需(0,1)；未更改的历史(1,1)保留，正式解析按完整烘焙优先 |
+| 更新提醒 | updates=0/1 + updates_schema | true | 草稿 Apply，不执行更新器 |
+| 开机静默自启 | 核心 installation::startup_state/set_startup（不在 preferences.txt） | 由实际核心查询 | 未连接，状态不可用、不改启动项 |
+
+随时切换本窗口角色/预览尺寸不会改原配置或系统指针。性能页 FPS、核心 PrivateUsage、WorkingSet、活跃帧间隔P95/max、已应用渲染模式、运行/烘焙状态、当前索引、全磁盘缓存和清理进度均需运行核心权威数据；无连接显示 —，不把设置进程自身内存冒充主桌宠内存。
 
 支持紧密跟随的 coat index 为 0/1/12/13/14。关闭主开关或切不支持动物仅禁控件，保留所有子项值。七个新互动彼此独立，增强关闭也可作为草稿选择；底栏应用只在草稿变化时可点击，并确认本窗口草稿，不能覆盖即时选择或系统主题模拟结果。短按、双击、长按/推球、绕圈、I-beam原透明度约32%淡化是只读行为说明，生产没有逐动作开关/淡化比例旋钮，原型不虚构。暂停预览、试听预览是本窗口演示，不操作桌宠。正常模式无核心连接时禁用即时桌宠操作，草稿 Apply 只保存配置并下次启动生效；运行指标和实际更新操作未连接。
 
@@ -43,14 +48,14 @@
 直接引用同一仓库 src/cursor_theme_art.rs 原始纯 Rust 矢量代码（生产基线 blob e46c71c1377a3b42f3c746253077b23bdaacee92，与v1.2视觉定版一致）。原画4×面积采样，17卡片以 48 DIP×实际窗口渲染比例直接生成物理像素，单个预览使用 32/48/64 DIP 对应实际物理px；4通道预乘 RGBA 直接传给 Slint，不进行低分辨率位图放大，不改热点。60Hz逻辑8 jiffies/帧，Busy/Background各8帧，仅选中该角色且系统动画开启、未暂停时使用单调时间推进；网格静图，其他页无动画。每次 DPI/角色变化按需更新，离指针页释放自己的图像引用和帧计时状态；仅为当前(role,物理尺寸)按需保留至多8帧、第二圈复用；换角色/尺寸/DPI清除原帧，不预生成17×3×8帧，不声明Slint内部缓存一定即时清空。普通系统主题永不被替换。
 
 ## 原生高清动物选择预览（按需静态 Sit）
-
-原型沿用15张真实 v0.8 Sit静态渲染帧，smooth采样且不替换画风；在放大比例仍可能暴露原256px图的边缘。阶段三或专门整合阶段，应让独立设置进程基于当前选中动物、姿态、预览可用DIP、当前实际窗口DPI计算实际像素渲染尺寸，调用原生渲染/隔离worker填充有界的预乘像素缓冲，绝不按小缩略图放大。原 Win32 曾以固定160px缩略图直接AlphaBlend拉伸；D2D原本已经是PER_PRIMITIVE AA、B8G8R8A8预乘。下一步用有界D2D采样画布（≤2048，采样scale≤4.64）确保完整alpha bbox后做premul Lanczos降到目标物理px，按需提交1:1 Slint Image::from_rgba8_premultiplied；仅交换B/R。对照原图验证透明边缘抗锯齿与白色轮廓本体，禁止双重预乘/粗糙毛边。动画按真实状态开关、系统减少动画、不可见时暂停，在同一有界像素缓冲或最少双缓冲更新；换动物/页面时取消旧任务，拒绝陈旧DPI/代际结果，关闭独立进程释放资源。只传必要标识和值；不在预览渲染层接触系统指针、配置、核心桌宠状态。实体Win11 100/125/150/175/200%检查边缘、点击、滚动、跨屏、内存和CPU。本阶段实际实现独立短生命周期原生D2D worker、同源资产、按所选尺寸实时异步生成、取消代际、物理像素与预乘合成验证。默认静态Sit姿态，不宣称持续真实动画。上段后续动态契约仅为设计方向。
+ 
+左侧动物不是固定160/256px低清图片放大：原Native D2D渲染核心和原资产在同一独立设置EXE的短生命周期子进程中按选中动物、Sit姿态、实际窗口物理尺寸渲染。D2D采样画布不超过2048，scale 3/4.5，完整透明alpha bbox后以预乘Lanczos降至目标物理px（32–640）。传输校验代际/coat/尺寸/SHA；BGRA只交换B/R，以 Slint Image::from_rgba8_premultiplied 传入，稳态1:1。使用短debounce和仅保留一个待处理的最新代际请求，最多一子任务；切换选项取消旧代际、最小化释放、关闭Job收尾。透明度、视觉主题和语言仅合成，不重新生成宠物源。当前使用原15张小卡缩略图，HQ尚未就绪时仅64DIP缩略图，不伪装HD。独立native像素oracle比较Slint实际软件合成与同源预乘数值，不能冒称DWM屏幕验证。当前是选项变化按需即时生成的真实静态Sit预览，不是持续实时动作；未来动画需按核心状态、降低动画偏好、有限帧率、ring buffer、独立实测实现。
 
 ## 构建、许可与证据
 
 Rust 1.96.0+，固定 Slint 1.19.1 + locked Cargo.lock，slint-build仅AOT编译声明式.slint；Winit + Rust software renderer（std/backend-winit/renderer-software/compat-1-18），无Qt/Skia C++/FemtoVG/WGPU/WebView/interpreter。新增依赖仅 serde_json / sha2 / flate2 / crc32fast / raw-window-handle / windows Rust API绑定及其依赖，复用已有动物原生渲染，实际锁定依赖与许可见产物；无外部素材。保留MIT项目许可及原始猫角色、动画引擎 @bitan_builds · https://catcursor.space/ 致谢；Slint 选择 [Royalty-free 2.0](https://slint.dev/legal/royalty-free/2.0/)，顶层关于包含官方AboutSlint，供应方许可和活跃依赖清单随产物。
 
-构建：从仓库 prototype/slint-settings 目录运行 cargo build --release --locked --target x86_64-pc-windows-msvc。独立 QA 工作流只针对 qa/slint-settings-prototype；原型引用仓库现有矢量源，不修改任何生产文件。QA运行真实Winit窗口，Slint场景事件覆盖控件动作/键盘与原像素值；原生滚轮排队 Win32 WM_MOUSEWHEEL 给自身HWND，实际路径60 DIP/120delta；并非物理鼠标、屏幕截图或DWM帧率。截图是 renderer readback。使用 SLINT_SCALE_FACTOR=1.75 明确模拟 175%渲染比例，宿主物理DPI单列，实体跨屏未验。临时系统动画开关仅 disposable GitHub-hosted CI 会话，读回验证并恢复原值；普通EXE仅只读系统偏好。
+构建：从仓库 prototype/slint-settings 目录运行 cargo build --release --locked --target x86_64-pc-windows-msvc。独立 QA 工作流只针对 qa/slint-settings-prototype；原型引用仓库现有矢量源，不修改任何生产文件。QA运行真实Winit窗口，Slint场景事件覆盖控件动作/键盘与原像素值；原生滚轮排队 Win32 WM_MOUSEWHEEL 给自身HWND，实际路径60 DIP/120delta；并非物理鼠标、屏幕截图或DWM帧率。独立实际正常入口持久化测试使用隔离Hosted配置目录，绝不测试用户真实配置。截图是 renderer readback。使用 SLINT_SCALE_FACTOR=1.75 明确模拟 175%渲染比例，宿主物理DPI单列，实体跨屏未验。临时系统动画开关仅 disposable GitHub-hosted CI 会话，读回验证并恢复原值；普通EXE仅只读系统偏好。
 
 正常启动依据Windows主屏工作区与非客户区尺寸限幅居中，最小820×500 DIP，不缩小字体；工作区小于最小尺寸不能宣称完整适配。真实 Win11、多显示器DPI和生产桌宠开关/运行性能留后续实测。
 
